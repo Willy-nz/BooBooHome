@@ -1,0 +1,33 @@
+# Describes the format for available ADS services
+
+write_data_by_name:
+  fields:
+    adsvar:
+      required: true
+      example: ".global_var"
+      selector:
+        text:
+    adstype:
+      required: true
+      selector:
+        select:
+          options:
+            - "bool"
+            - "byte"
+            - "dint"
+            - "dword"
+            - "int"
+            - "lreal"
+            - "real"
+            - "sint"
+            - "udint"
+            - "uint"
+            - "usint"
+            - "word"
+    value:
+      required: true
+      example: 21.5
+      selector:
+        number:
+          mode: box
+          step: any
