@@ -1,0 +1,4 @@
+[submodule "upstream/home-assistant"]
+	path = upstream/home-assistant
+	url = https://github.com/home-assistant/core.git
+	shallow = true

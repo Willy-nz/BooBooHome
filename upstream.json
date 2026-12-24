@@ -1,0 +1,8 @@
+{
+  "home_assistant": {
+    "version": "2026.12.3",
+    "commit": "88cf139e2cae5a6b00e7c4ee747b0cf28178b572",
+    "repository": "https://github.com/home-assistant/core.git",
+    "image": "ghcr.io/home-assistant/home-assistant:2026.12.3"
+  }
+}

@@ -1,0 +1,41 @@
+name: booboohome
+
+services:
+  homeassistant:
+    image: ghcr.io/home-assistant/home-assistant:2026.12.3
+    restart: unless-stopped
+    stop_grace_period: 5m
+    environment:
+      TZ: Pacific/Auckland
+    ports:
+      - "${BOOBOOHOME_BIND:-127.0.0.1}:${BOOBOOHOME_PORT:-8123}:8123"
+    volumes:
+      - type: bind
+        source: ./data/home-assistant
+        target: /config
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./customizations
+        target: /config/booboohome
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./custom_components
+        target: /config/custom_components
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./customizations/www
+        target: /config/www/booboohome
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8123/', timeout=5).close()"]
+      interval: 15s
+      timeout: 10s
+      start_period: 120s
+      retries: 8
