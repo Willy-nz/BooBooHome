@@ -1,0 +1,9 @@
+{
+  "name": "booboohome",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The family's kitchen screen: a shared calendar and photos",
+  "license": "Apache-2.0",
+  "engines": { "node": ">=20" },
+  "scripts": { "setup": "node setup.js", "start": "node server.js", "test": "node --test" }
+}

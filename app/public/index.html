@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en-NZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><title>BooBooHome</title><link rel="stylesheet" href="/app.css"></head>
+<body class="kitchen">
+<div class="side">
+  <div class="clock" id="clock"></div><div class="date" id="date"></div>
+  <h2>Today</h2><div class="todaylist" id="today"></div>
+  <div class="counts" id="counts"></div>
+</div>
+<div class="main-area">
+  <div class="bar"><button id="back" aria-label="Earlier">&#8249;</button><h1 id="range"></h1><button id="next" aria-label="Later">&#8250;</button><button id="now">Today</button><span class="space"></span><a class="button" href="/music">Music</a><a class="button" href="/photos">Photos</a><button id="add" class="main">+ Add</button></div>
+  <p class="old" id="old" hidden></p>
+  <div class="weeks" id="weeks"></div>
+</div>
+<div class="cover" id="cover" hidden><form class="box" id="form">
+  <h2 id="formtitle"></h2>
+  <p class="note" id="repeats" hidden>Saving changes every date of this repeat.</p>
+  <input id="title" class="wide" maxlength="200" placeholder="What's on?" aria-label="What" required>
+  <div class="pick"><button type="button" id="family" class="family">Family</button><button type="button" id="business" class="business"></button></div>
+  <div class="row"><label>Day<input id="day" type="date" required></label><label>Last day, if longer<input id="last" type="date"></label></div>
+  <div class="row"><label>Start<input id="start" type="time"></label><label>End<input id="end" type="time"></label></div>
+  <div class="row"><label>Repeat<select id="repeat"><option value="">Doesn't repeat</option><option value="weekly">Every week</option><option value="fortnightly">Every 2 weeks</option><option value="four_weekly">Every 4 weeks</option><option value="monthly">Every month</option><option value="yearly">Every year</option></select></label><label id="untilbox">Until<input id="until" type="date"></label></div>
+  <p class="problem" id="problem" role="alert"></p>
+  <div class="row buttons"><button type="submit" class="main" id="save">Save</button><button type="button" id="cancel">Cancel</button><button type="button" class="danger" id="remove">Remove</button><button type="button" class="danger" id="removeone"></button><button type="button" class="danger" id="removeall"></button></div>
+</form></div>
+<div class="show" id="show" hidden><img id="photo" alt=""><div class="showtext"><div class="clock" id="showclock"></div><div id="shownext"></div></div></div>
+<script src="/common.js"></script><script src="/kitchen.js"></script></body></html>
