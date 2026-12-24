@@ -1,0 +1,9 @@
+# Adds the Kitchen dashboard to the sidebar.
+lovelace:
+  dashboards:
+    kitchen-screen:
+      mode: yaml
+      title: Kitchen
+      icon: mdi:silverware-fork-knife
+      show_in_sidebar: true
+      filename: booboohome/dashboards/kitchen.yaml

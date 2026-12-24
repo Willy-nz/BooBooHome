@@ -38,7 +38,7 @@ To inspect the matching upstream source, run `git submodule update --init --dept
 
 Follow [UPSTREAM.md](UPSTREAM.md) to update the official release and matching source pin together. Our additions stay outside the upstream source. Updates still require a backup and checking extension compatibility.
 
-The normal Home Assistant Overview remains editable in the UI. Repository-managed themes are available under the profile's theme selector. Add integrations and automations using Home Assistant, and put code we maintain in the extension folders.
+The normal Home Assistant Overview remains editable in the UI. Repository-managed themes are available under the profile's theme selector. The **Kitchen** dashboard is for the wall screen; connect [Tohyee](docs/TOHYEE.md) to fill it. Add integrations and automations using Home Assistant, and put code we maintain in the extension folders.
 
 See [architecture and remaining work](docs/ARCHITECTURE.md) before adding Tohyee login, photos or cameras. **Tohyee shared login, separate personal/business photo permissions, and Eufy integrations are not implemented yet.** The archived house-code app is not the authentication foundation.
 
