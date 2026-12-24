@@ -1,0 +1,11 @@
+{
+  "domain": "tohyee",
+  "name": "Tohyee",
+  "codeowners": [],
+  "config_flow": true,
+  "documentation": "https://github.com/Willy-nz/BooBooHome/blob/main/docs/TOHYEE.md",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "requirements": [],
+  "version": "0.1.0"
+}

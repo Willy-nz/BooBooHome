@@ -1,0 +1,47 @@
+# The kitchen wall screen: the family and business calendar, what's coming up, and
+# the counts. Side by side on a wide screen, one under the other on a phone.
+# Speakers appear under Music, where Plex can be browsed and played on them.
+title: Kitchen
+views:
+  - title: Kitchen
+    path: kitchen
+    type: sections
+    max_columns: 2
+    sections:
+      - type: grid
+        cards:
+          - type: clock
+            clock_size: large
+            grid_options: { columns: full }
+          - type: calendar
+            initial_view: listWeek
+            entities: [calendar.tohyee_family, calendar.tohyee_business]
+            grid_options: { columns: full, rows: 6 }
+          - type: tile
+            entity: sensor.tohyee_orders_to_send
+            name: To send
+          - type: tile
+            entity: sensor.tohyee_jobs_due_today
+            name: Due today
+          - type: tile
+            entity: sensor.tohyee_jobs_open
+            name: Open jobs
+          - type: tile
+            entity: sensor.tohyee_kits_out
+            name: Kits out
+      - type: grid
+        cards:
+          - type: calendar
+            initial_view: dayGridMonth
+            entities: [calendar.tohyee_family, calendar.tohyee_business]
+            grid_options: { columns: full, rows: 10 }
+          - type: button
+            name: Add event
+            icon: mdi:calendar-plus
+            tap_action: { action: navigate, navigation_path: /calendar }
+            grid_options: { columns: 6, rows: 2 }
+          - type: button
+            name: Music
+            icon: mdi:music
+            tap_action: { action: navigate, navigation_path: /media-browser/browser }
+            grid_options: { columns: 6, rows: 2 }

@@ -1,0 +1,40 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Tohyee",
+        "description": "In Tohyee, go to Shared calendar, then Screens, and make a key.",
+        "data": { "url": "Tohyee's address", "screen_key": "Screen key" },
+        "data_description": { "url": "The https address you open Tohyee with on your phone." }
+      },
+      "reauth_confirm": {
+        "title": "Tohyee needs a new key",
+        "description": "Make a new key in Tohyee under Shared calendar, Screens.",
+        "data": { "screen_key": "Screen key" }
+      }
+    },
+    "error": {
+      "address": "Use an address starting with https://",
+      "not_a_key": "That isn't a screen key. It starts with tohyee_screen_",
+      "invalid_auth": "Tohyee didn't accept that key.",
+      "cannot_connect": "Tohyee can't be reached. It needs version 0.79.0 or newer."
+    },
+    "abort": {
+      "already_configured": "This organisation is already connected.",
+      "another_organisation": "That key is for another organisation.",
+      "reauth_successful": "Tohyee is connected again."
+    }
+  },
+  "entity": {
+    "calendar": { "family": { "name": "Family" } },
+    "sensor": {
+      "orders_to_send": { "name": "Orders to send" },
+      "jobs_open": { "name": "Open jobs" },
+      "jobs_due_today": { "name": "Jobs due today" },
+      "jobs_late": { "name": "Late jobs" },
+      "kits_out": { "name": "Kits out" },
+      "jobs_away": { "name": "Away at suppliers" },
+      "jobs_finished": { "name": "Finished this week" }
+    }
+  }
+}

@@ -24,7 +24,7 @@ Reusing Tohyee ERP's identity and two-factor system remains the target. It is no
 
 Tohyee is TypeScript/Next.js and Home Assistant is Python. Determine a supported integration boundary before adding shared login. Do not duplicate password/TOTP databases, accept an unsigned user header, or treat a shared cookie name as authentication. Being an ERP user must not automatically grant household access.
 
-The old kitchen app's house code and one-year cookie are not a substitute for this work. Its calendar proxy and screens API may be useful references, but should be integrated through Home Assistant's calendar/dashboard model rather than replacing Home Assistant with another application.
+The old kitchen app's house code and one-year cookie are not a substitute for this work. The shared calendar now comes in through `custom_components/tohyee`, as Home Assistant calendars; see [TOHYEE.md](TOHYEE.md).
 
 ## Remote access
 
@@ -34,8 +34,8 @@ No tunnel is started here. Plan a separate public route alongside the live ERP b
 
 ## Status
 
-Implemented here: official runtime configuration, pinned upstream source reference, safe first-run configuration seeding, extension folders, theme, tests and update/rollback instructions.
+Implemented here: official runtime configuration, pinned upstream source reference, safe first-run configuration seeding, extension folders, theme, tests and update/rollback instructions; Tohyee's shared calendar and Workshop counts, and a Kitchen dashboard.
 
-Not implemented: Tohyee SSO/MFA bridge, Eufy setup, photo storage/upload integrations, personal/business photo permissions, or migration of the standalone kitchen app's features.
+Not implemented: Tohyee SSO/MFA bridge, Eufy setup, photo storage/upload integrations, personal/business photo permissions, or the standalone kitchen app's photo pages. Music uses Home Assistant's own Plex and Sonos integrations, which haven't been set up or tried on the real devices.
 
 No change in this repository deploys to or changes the live Tohyee server.
