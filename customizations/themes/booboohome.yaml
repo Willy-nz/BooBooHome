@@ -1,0 +1,12 @@
+BooBooHome:
+  primary-color: "#377D71"
+  accent-color: "#377D71"
+  modes:
+    light:
+      primary-background-color: "#F5F5F2"
+      secondary-background-color: "#FFFFFF"
+      primary-text-color: "#242724"
+    dark:
+      primary-background-color: "#181C1A"
+      secondary-background-color: "#222824"
+      primary-text-color: "#F5F5F2"
