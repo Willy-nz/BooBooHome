@@ -1,0 +1,7 @@
+<!DOCTYPE html>
+<html lang="en-NZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Photos · BooBooHome</title><link rel="stylesheet" href="/app.css"></head>
+<body class="photopage"><div class="bar"><a class="button" href="/">&#8249; Calendar</a><h1>Photos</h1><span class="space"></span><select id="album" aria-label="Album"></select><label class="button main" for="files">+ Add photos</label><input id="files" type="file" accept="image/jpeg,image/png,image/webp" multiple></div>
+<p id="status" class="note" role="status"></p><p id="problem" class="problem" role="alert"></p>
+<div id="grid" class="photogrid"></div>
+<div class="cover" id="cover" hidden><div class="box viewer"><img id="big" alt=""><div class="row"><label>Album<input id="albumname" maxlength="60" placeholder="None"></label></div><div class="row buttons"><button id="save" class="main">Save album</button><button id="onscreen"></button><a class="button" id="full" target="_blank" rel="noopener">Open full size</a><button id="remove" class="danger">Remove</button><button id="close">Close</button></div></div></div>
+<script src="/common.js"></script><script src="/photos.js"></script></body></html>
