@@ -92,7 +92,7 @@ async function start(t, { fetch } = {}) {
   const parent = async () => {
     const b = browser();
     const token = app.auth.makeInvite({ kind: "setup", role: "admin", name: "", hours: 1 });
-    return { b, ...(await join(b, token, "jess")) };
+    return { b, ...(await join(b, token, "alex")) };
   };
   const linkScreen = async (admin, b = browser("home")) => {
     const p = (await b.post("/api/pair/start")).data;

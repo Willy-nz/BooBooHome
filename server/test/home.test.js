@@ -72,7 +72,7 @@ test("backups open, keep a fortnight, and lost keys are caught", async (t) => {
   const kept = fs.readdirSync(path.join(s.dir, "backups")).sort();
   assert.equal(kept.length, 14);
   const copy = new DatabaseSync(path.join(s.dir, "backups", kept[0]), { readOnly: true });
-  assert.equal(copy.prepare("select username from users").get().username, "jess");
+  assert.equal(copy.prepare("select username from users").get().username, "alex");
   copy.close();
   fs.renameSync(path.join(s.dir, "secret.key"), path.join(s.dir, "gone.key"));
   assert.throws(() => openStore(s.dir), /secret.key is missing/);

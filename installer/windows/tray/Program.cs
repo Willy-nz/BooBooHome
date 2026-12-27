@@ -37,7 +37,7 @@ namespace BooBooHome.Tray
             bool first;
             using (new Mutex(true, "BooBooHomeTray", out first))
             {
-                if (!first) { Open(Address); return 0; }
+                if (!first) { if (job != "--start") Open(Address); return 0; }
                 using (var stream = typeof(Program).Assembly.GetManifestResourceStream("booboohome.ico"))
                 using (icon = new NotifyIcon())
                 using (var timer = new System.Windows.Forms.Timer())

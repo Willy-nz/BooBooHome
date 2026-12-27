@@ -678,7 +678,7 @@
           item("Weather", s.household.place || "Pick your town", placeSheet),
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet)) : null,
         s.tohyee.linked && s.tohyee.summary ? h("section", { class: "card" }, item(shortName(s.tohyee.organisation || "Business"), "Orders and jobs", function () { sheet(s.tohyee.organisation, businessCards()); })) : null,
-        h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("About the server", null, doing(serverSheet)) : null),
+        h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),
         s.weather || s.household.place ? h("p", { class: "small q" }, "Weather from Open-Meteo.com (CC BY 4.0)") : null);
     },
@@ -691,6 +691,7 @@
     let later = [];
     try { later = JSON.parse(localStorage.getItem("booboo-later") || "[]"); } catch (e) { later = []; }
     const steps = [
+      ["update-" + s.version, s.updateReady, "There's a new BooBooHome", "It takes a couple of minutes, and keeps everything you have.", "See the update", doing(serverSheet)],
       ["people", !s.people.length, "Who's at home?", "Add your family and pets, so each gets a column.", "Add them", peopleSheet],
       ["place", !s.household.place, "Where's home?", "Pick your town for the weather and what to pack.", "Pick your town", placeSheet],
       ["photos", !S.photos.length, "Add a few photos", "They show full screen in the kitchen.", "Go to photos", function () { go("photos"); }],
@@ -842,9 +843,51 @@
     const next = h("input", { type: "password", required: true, minlength: 10, autocomplete: "new-password" });
     sheet("Change my password", h("form", { class: "col", onsubmit: doing(async function () { await api("POST", "/api/me/password", { password: old.value, newPassword: next.value }); closeSheet(); toast("Changed. Your other devices have been signed out."); }) }, field("Current password", old), field("New password, 10 characters or more", next), h("button", { type: "submit", class: "btn wide" }, "Change it")));
   }
+  /** The update button, and how an update is going. It stays current until the sheet closes; the page reloads itself on the new version. */
+  function updateCard() {
+    const card = h("section", { class: "card col", "aria-live": "polite" }, h("p", { class: "q" }, "Looking for a new version…"));
+    let last = "";
+    function show(u) {
+      const p = u.progress;
+      const busy = p && (p.state === "waiting" || p.state === "working");
+      const now = JSON.stringify([u, busy]);
+      if (now === last) return busy;
+      last = now;
+      clear(card);
+      if (busy) {
+        put(card, [bigger("Updating", 1.4), h("p", {}, p.message), h("p", { class: "q" }, "It goes off for a minute or two, then this page comes back by itself. You don't need to stay here.")]);
+        return true;
+      }
+      put(card, [bigger(u.ready ? "Version " + u.latest + " is ready" : u.latest && !u.trouble ? "You're up to date" : "Updates", 1.4), h("p", { class: "q" }, "This is version " + u.version + ".")]);
+      if (p && p.state === "failed") put(card, h("p", { class: "warn" }, p.message));
+      if (u.trouble) put(card, h("p", { class: "warn" }, u.trouble));
+      if (u.ready && u.canUpdate) put(card, [button("btn wide", "Update now", doing(async function () { show(await api("POST", "/api/update", {})); watch(); })), h("p", { class: "small q" }, "Everything you have is kept, and backed up first.")]);
+      else if (u.ready) put(card, h("p", {}, "Run the new installer on the server to update."));
+      else put(card, button("btn2 wide", "Check again", doing(async function () { last = ""; show(await api("GET", "/api/update?again=1")); })));
+      return false;
+    }
+    let watching = false;
+    async function watch() {
+      if (watching) return;
+      watching = true;
+      let gone = false;
+      while (document.contains(card)) {
+        await new Promise(function (r) { setTimeout(r, 3000); });
+        try {
+          const u = await api("GET", "/api/update");
+          if (u.version !== S.state.version) return void location.reload();
+          if (!show(u)) break;
+          if (gone) { gone = false; load(); }
+        } catch (e) { gone = true; }
+      }
+      watching = false;
+    }
+    api("GET", "/api/update").then(function (u) { if (show(u)) watch(); }).catch(function (e) { clear(card).appendChild(h("p", {}, e.message)); });
+    return card;
+  }
   async function serverSheet() {
     const r = await api("GET", "/api/server");
-    sheet("About the server", h("p", {}, "BooBooHome " + r.version), h("p", {}, "Phone address: " + (r.publicAddress || "not turned on")), h("p", {}, "Last backup: " + (r.lastBackup ? sayDay(r.lastBackup) : "none yet")), h("p", { class: "small q" }, "Backed up every day, on the server, for two weeks. Photos aren't in that backup, so keep your originals. For a spare copy of everything, copy this folder somewhere else:"), h("p", { class: "pick" }, r.dataDir));
+    sheet("About the server", updateCard(), h("p", {}, "Phone address: " + (r.publicAddress || "not turned on")), h("p", {}, "Last backup: " + (r.lastBackup ? sayDay(r.lastBackup) : "none yet")), h("p", { class: "small q" }, "Backed up every day, on the server, for two weeks. Photos aren't in that backup, so keep your originals. For a spare copy of everything, copy this folder somewhere else:"), h("p", { class: "pick" }, r.dataDir));
   }
 
   /* ---- Signing in ---- */

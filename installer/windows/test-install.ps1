@@ -1,5 +1,5 @@
 # Installs BooBooHome on this (throwaway) Windows machine and uses it as a family would: first login, a kitchen screen, an update,
-# being locked out, and uninstalling. Fails on the first thing that's wrong. Not covered: a real Tailscale, a real photo frame.
+# being locked out, the update button, and uninstalling. Fails on the first thing that's wrong. Not covered: a real Tailscale, a real photo frame.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $setup = (Get-ChildItem (Join-Path $root 'dist\windows\BooBooHomeSetup-*.exe') | Select-Object -First 1).FullName
@@ -58,10 +58,34 @@ try {
   Check @('reset', $r[2], $state)
   Assert ((Get-ChildItem (Join-Path $data 'backups\booboohome-*.db')).Count -gt 0) 'a backup has been made'
 
+  # The real button, the real scheduled task and a real download from GitHub: the installed copy is told it's an old version,
+  # so GitHub's newest release counts as an update.
+  $newest = ([Net.WebRequest]::CreateHttp('https://github.com/Willy-nz/BooBooHome/releases/latest') | ForEach-Object { $_.AllowAutoRedirect = $false; $_.UserAgent = 'BooBooHome-test'; $r = $_.GetResponse(); $r.Headers['Location']; $r.Close() }) -replace '.*/v', ''
+  $package = Join-Path $app 'app\package.json'
+  function Set-OldVersion { [IO.File]::WriteAllText($package, ((Get-Content $package -Raw) -replace '"version": "[\d.]+"', '"version": "0.0.1"')); Restart-Service BooBooHome -Force; Start-Sleep -Seconds 5 }
+  $mine = (Get-Content $package -Raw | ConvertFrom-Json).version
+  $acl = (& icacls.exe (Join-Path $env:ProgramData 'BooBooHome\update-status')) -join "`n"
+  Assert ($acl -match 'NT SERVICE\\BooBooHome:\(OI\)\(CI\)\(RX\)' -and $acl -notmatch 'BooBooHome:.*\((M|F)\)') 'the server can read how an update is going but not fake it'
+  Check @('nothing-new', $state)
+
+  Set-OldVersion
+  & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'scripts\updater.ps1') -TestFailure | Out-Host
+  $status = Get-Content (Join-Path $env:ProgramData 'BooBooHome\update-status\status.json') -Raw | ConvertFrom-Json
+  Assert ($status.state -eq 'failed' -and $status.message -match 'version 0\.0\.1 was put back') "a failed update goes back: $($status.message)"
+  Assert ((Invoke-RestMethod 'http://localhost:8099/api/health').version -eq '0.0.1') 'and the old version is running'
+  Check @('again', $state)
+
+  Check @('update', $state, $newest)
+  Assert ((Get-Service BooBooHome).Status -eq 'Running') 'the service is running after the update'
+  Check @('again', $state)
+  Install 'back-to-this-build'
+  Assert ((Invoke-RestMethod 'http://localhost:8099/api/health').version -eq $mine) "this build ($mine) is back for the rest"
+
   $p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
   for ($i = 0; $i -lt 30 -and (Get-Service BooBooHome -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
   Assert (-not (Get-Service BooBooHome -ErrorAction SilentlyContinue)) 'uninstalling takes the service out'
   Assert (-not (Get-NetFirewallRule -Name 'BooBooHome-Screen' -ErrorAction SilentlyContinue)) 'and the firewall rule'
+  Assert (-not (Get-ScheduledTask -TaskPath '\BooBooHome\' -ErrorAction SilentlyContinue)) 'and the scheduled tasks'
   Assert (Test-Path (Join-Path $data 'booboohome.db')) 'and keeps the family''s data'
   Install 'install-again'
   Check @('again', $state)

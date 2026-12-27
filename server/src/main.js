@@ -11,7 +11,15 @@ const port = Number(process.env.BOOBOOHOME_PORT || 8099);
 const screenPort = Number(process.env.BOOBOOHOME_SCREEN_PORT || 8098);
 
 const store = openStore(dataDir);
-const app = makeApp({ store, version, screenPort });
+const app = makeApp({ store, version, screenPort, requestDir: process.env.BOOBOOHOME_UPDATE_REQUEST, statusDir: process.env.BOOBOOHOME_UPDATE_STATUS });
+
+/* `node src/main.js back-up`: a copy of the database the updater can go back to. */
+if (process.argv[2] === "back-up") {
+  console.log(store.backUp("before-update"));
+  app.close();
+  store.close();
+  process.exit(0);
+}
 
 /* `node src/main.js reset-login <username>`: a way back in for someone at the server itself. */
 if (process.argv[2] === "reset-login") {
@@ -52,6 +60,7 @@ app.main.listen(port, "127.0.0.1", () => {
 backUp();
 setInterval(backUp, 3600000).unref();
 app.weather.poll();
+app.updates.poll();
 app.calendar.tohyee.poll();
 
 let stopping = false;

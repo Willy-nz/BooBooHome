@@ -45,7 +45,7 @@ Copy-Item (Join-Path $downloads "node-$node-win-x64\LICENSE") (Join-Path $stage 
 
 Write-Host '== Service, scripts and tray icon'
 Get-Checked $WinSwUrl (Join-Path $stage 'service\WinSW-x64.exe') $WinSwSha256
-foreach ($script in @('configure.ps1', 'remove.ps1', 'tools.ps1')) { Copy-Item (Join-Path $PSScriptRoot $script) (Join-Path $stage 'scripts') }
+foreach ($script in @('configure.ps1', 'remove.ps1', 'tools.ps1', 'updater.ps1')) { Copy-Item (Join-Path $PSScriptRoot $script) (Join-Path $stage 'scripts') }
 & dotnet build (Join-Path $PSScriptRoot 'tray\BooBooHomeTray.csproj') -c Release -o (Join-Path $stage 'tray') "-p:Version=$version" --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Building the tray icon failed.' }
 Get-ChildItem (Join-Path $stage 'tray') -Include *.pdb, *.xml -Recurse | Remove-Item -Force

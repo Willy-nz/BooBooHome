@@ -29,7 +29,7 @@ async function join(link, password) {
   if (what === "first") {
     const password = "a long enough password";
     const { b, backupCodes } = await join(a, password);
-    await b("POST", "/api/people", { name: "Kobe", kind: "pet", colour: 3 });
+    await b("POST", "/api/people", { name: "Rex", kind: "pet", colour: 3 });
     const screen = browser(HOME);
     const p = await screen("POST", "/api/pair/start", {});
     await b("POST", "/api/screens", { code: p.code, name: "Kitchen" });
@@ -49,14 +49,40 @@ async function join(link, password) {
     const saved = JSON.parse(fs.readFileSync(a, "utf8"));
     const b = browser(MAIN);
     await b("POST", "/api/sign-in", { username: "tester", password: saved.password, code: saved.backupCodes.pop() });
-    assert.equal((await b("GET", "/api/state")).people[0].name, "Kobe");
+    assert.equal((await b("GET", "/api/state")).people[0].name, "Rex");
     assert.equal((await b("GET", `/api/events?from=${today()}&to=${addDays(today(), 3)}`)).events[0].title, "Vet");
     fs.writeFileSync(a, JSON.stringify(saved));
   } else if (what === "reset") {
     const password = "a different long password";
     const { backupCodes } = await join(a, password);
     fs.writeFileSync(z, JSON.stringify({ password, backupCodes }));
-  } else throw new Error("first, again or reset");
+  } else if (what === "nothing-new" || what === "update") {
+    const saved = JSON.parse(fs.readFileSync(a, "utf8"));
+    const b = browser(MAIN);
+    await b("POST", "/api/sign-in", { username: "tester", password: saved.password, code: saved.backupCodes.pop() });
+    fs.writeFileSync(a, JSON.stringify(saved));
+    const before = await b("GET", "/api/update?again=1");
+    console.log(JSON.stringify(before));
+    assert.equal(before.trouble, null);
+    if (what === "nothing-new") {
+      if (!before.ready) await assert.rejects(b("POST", "/api/update", {}), /already have the newest/);
+    } else {
+      assert.ok(before.ready && before.latest === z);
+      await b("POST", "/api/update", {});
+      let said = "";
+      for (let i = 0; ; i += 1) {
+        assert.ok(i < 200, "the update took more than ten minutes");
+        await new Promise((r) => setTimeout(r, 3000));
+        // It goes away while it's being replaced.
+        const health = await browser(MAIN)("GET", "/api/health").catch(() => null);
+        if (health && health.version === z) break;
+        const now = await b("GET", "/api/update").catch(() => null);
+        if (now && now.progress && now.progress.message !== said) console.log(`  ${(said = now.progress.message)}`);
+        assert.notEqual(now && now.progress && now.progress.state, "failed", said);
+      }
+      console.log(`Updated to ${z} with the button.`);
+    }
+  } else throw new Error("first, again, reset, nothing-new or update");
   console.log(`${what}: ok`);
 })().catch((error) => {
   console.error(error);

@@ -12,6 +12,8 @@ $Data = Join-Path $Root 'data'
 $Logs = Join-Path $Root 'logs'
 $ServiceDir = Join-Path $Root 'service'
 $Temp = Join-Path $Root 'tmp'
+$UpdateRequest = Join-Path $Root 'update-request'
+$UpdateStatus = Join-Path $Root 'update-status'
 $Port = 8099
 $ScreenPort = 8098
 $Account = 'NT SERVICE\BooBooHome'
@@ -29,7 +31,7 @@ try {
   # Anyone can make folders in ProgramData, so take it over first, in case someone else made this one.
   Invoke-Checked 'icacls.exe' @($Root, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q')
   Invoke-Checked 'icacls.exe' @($Root, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/Q')
-  New-Item -ItemType Directory -Force -Path $Data, $ServiceDir, $Temp | Out-Null
+  New-Item -ItemType Directory -Force -Path $Data, $ServiceDir, $Temp, $UpdateRequest, $UpdateStatus | Out-Null
   foreach ($child in Get-ChildItem -LiteralPath $Root -Force) {
     $reset = @($child.FullName, '/reset')
     if ($child.PSIsContainer) { $reset += '/T' }
@@ -69,6 +71,8 @@ try {
   <env name="BOOBOOHOME_DATA" value="$(X $Data)"/>
   <env name="BOOBOOHOME_PORT" value="$Port"/>
   <env name="BOOBOOHOME_SCREEN_PORT" value="$ScreenPort"/>
+  <env name="BOOBOOHOME_UPDATE_REQUEST" value="$(X $UpdateRequest)"/>
+  <env name="BOOBOOHOME_UPDATE_STATUS" value="$(X $UpdateStatus)"/>
   <env name="TEMP" value="$(X $Temp)"/>
   <env name="TMP" value="$(X $Temp)"/>
 </service>
@@ -77,13 +81,31 @@ try {
   $sc = Start-Process -FilePath 'sc.exe' -ArgumentList "config BooBooHome obj= ""$Account""" -Wait -PassThru -NoNewWindow
   if ($sc.ExitCode -ne 0) { throw "Couldn't give the service its own account (sc.exe exit code $($sc.ExitCode))." }
   Invoke-Checked 'icacls.exe' @($Root, '/grant', "$($Account):(RX)", '/Q')
-  Invoke-Checked 'icacls.exe' @($ServiceDir, '/grant', "$($Account):(OI)(CI)RX", '/T', '/Q')
-  foreach ($dir in @($Data, $Logs, $Temp)) { Invoke-Checked 'icacls.exe' @($dir, '/grant', "$($Account):(OI)(CI)M", '/T', '/Q') }
+  foreach ($dir in @($ServiceDir, $UpdateStatus)) { Invoke-Checked 'icacls.exe' @($dir, '/grant', "$($Account):(OI)(CI)RX", '/T', '/Q') }
+  foreach ($dir in @($Data, $Logs, $Temp, $UpdateRequest)) { Invoke-Checked 'icacls.exe' @($dir, '/grant', "$($Account):(OI)(CI)M", '/T', '/Q') }
 
   # The kitchen screen's address: this network only, this program only, and nobody can sign in through it.
   Remove-NetFirewallRule -Name 'BooBooHome-Screen' -ErrorAction SilentlyContinue
   New-NetFirewallRule -Name 'BooBooHome-Screen' -DisplayName 'BooBooHome kitchen screen' -Direction Inbound -Action Allow -Protocol TCP `
     -LocalPort $ScreenPort -RemoteAddress LocalSubnet -Program (Join-Path $InstallDir 'node\node.exe') -Profile Any | Out-Null
+
+  # Update now: every minute, if the server has left a note, run the updater (updater.ps1 says what it trusts).
+  # During an update this script runs inside that very task, so a task that's already right is left alone.
+  $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $arguments = "/d /c if exist ""$UpdateRequest\request.txt"" ""$powershell"" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""$InstallDir\scripts\updater.ps1"""
+  $task = Get-ScheduledTask -TaskPath '\BooBooHome\' -TaskName 'BooBooHome updater' -ErrorAction SilentlyContinue
+  if (-not $task -or $task.Actions[0].Arguments -ne $arguments -or $task.State -eq 'Disabled') {
+    Register-ScheduledTask -TaskPath '\BooBooHome\' -TaskName 'BooBooHome updater' -Force -Description 'Installs a BooBooHome update when someone presses Update now.' `
+      -Action (New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\cmd.exe') -Argument $arguments) `
+      -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 1)) `
+      -Principal (New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest) `
+      -Settings (New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 30) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -Hidden) | Out-Null
+  }
+  # Shows the icon by the clock again after an update, for whoever is signed in, with only their own rights.
+  Register-ScheduledTask -TaskPath '\BooBooHome\' -TaskName 'BooBooHome icon' -Force -Description 'Shows the BooBooHome icon by the clock again after an update.' `
+    -Action (New-ScheduledTaskAction -Execute (Join-Path $InstallDir 'tray\BooBooHomeTray.exe') -Argument '--start') `
+    -Principal (New-ScheduledTaskPrincipal -GroupId 'S-1-5-32-545') `
+    -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero)) | Out-Null
 
   Start-Service -Name 'BooBooHome'
   $ready = $false

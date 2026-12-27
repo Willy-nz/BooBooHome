@@ -5,6 +5,7 @@ if (Get-Service -Name 'BooBooHome' -ErrorAction SilentlyContinue) {
   Stop-Service -Name 'BooBooHome' -Force -ErrorAction SilentlyContinue
   if (Test-Path $exe) { & $exe uninstall | Out-Null } else { & sc.exe delete BooBooHome | Out-Null }
 }
+foreach ($task in @('BooBooHome updater', 'BooBooHome icon')) { Unregister-ScheduledTask -TaskPath '\BooBooHome\' -TaskName $task -Confirm:$false -ErrorAction SilentlyContinue }
 Remove-NetFirewallRule -Name 'BooBooHome-Screen' -ErrorAction SilentlyContinue
 $publicUrl = Join-Path $Root 'data\public-url.txt'
 $tailscale = Join-Path $env:ProgramFiles 'Tailscale\tailscale.exe'

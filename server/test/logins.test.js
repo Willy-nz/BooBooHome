@@ -17,7 +17,7 @@ test("the first login needs the setup link, works once, and gives ten backup cod
   assert.equal((await b.post("/api/join/look", { token: "x".repeat(43) })).status, 404);
   const token = s.app.auth.makeInvite({ kind: "setup", role: "admin", name: "", hours: 1 });
   const look = await b.post("/api/join/look", { token });
-  const base = { token, name: "Jess", username: "jess" };
+  const base = { token, name: "Alex", username: "alex" };
   assert.equal((await b.post("/api/join", { ...base, password: "a long enough password", code: "000000" })).data.code, "wrong_code");
   assert.equal((await b.post("/api/join", { ...base, password: "short", code: totpCode(look.data.secret, nowStep()) })).status, 400);
   const made = await b.post("/api/join", { ...base, password: "a long enough password", code: totpCode(look.data.secret, nowStep()) });
@@ -31,15 +31,15 @@ test("signing in needs the password and a code that hasn't been used; a backup c
   const { secret, made, password } = await s.parent();
   const b = s.browser();
   const used = totpCode(secret, nowStep());
-  assert.equal((await b.post("/api/sign-in", { username: "jess", password, code: used })).status, 401, "the code used to join can't be used again");
-  assert.equal((await b.post("/api/sign-in", { username: "jess", password: "wrong password!", code: totpCode(secret, nowStep() + 1) })).status, 401);
+  assert.equal((await b.post("/api/sign-in", { username: "alex", password, code: used })).status, 401, "the code used to join can't be used again");
+  assert.equal((await b.post("/api/sign-in", { username: "alex", password: "wrong password!", code: totpCode(secret, nowStep() + 1) })).status, 401);
   assert.equal((await b.post("/api/sign-in", { username: "nobody", password, code: "123456" })).status, 401);
-  assert.equal((await b.post("/api/sign-in", { username: "JESS", password, code: totpCode(secret, nowStep() + 1) })).status, 200);
+  assert.equal((await b.post("/api/sign-in", { username: "ALEX", password, code: totpCode(secret, nowStep() + 1) })).status, 200);
   assert.ok((await b.get("/api/state")).data.me);
   const c = s.browser();
   const backup = made.data.backupCodes[0].toUpperCase();
-  assert.equal((await c.post("/api/sign-in", { username: "jess", password, code: backup })).status, 200);
-  assert.equal((await s.browser().post("/api/sign-in", { username: "jess", password, code: backup })).status, 401);
+  assert.equal((await c.post("/api/sign-in", { username: "alex", password, code: backup })).status, 200);
+  assert.equal((await s.browser().post("/api/sign-in", { username: "alex", password, code: backup })).status, 401);
 });
 
 test("tries are limited by address", async (t) => {
@@ -54,7 +54,7 @@ test("nobody can sign in, join or use a person's session through the home networ
   const s = await start(t);
   const { b: parent, secret, password } = await s.parent();
   const home = s.browser("home");
-  assert.equal((await home.post("/api/sign-in", { username: "jess", password, code: totpCode(secret, nowStep() + 1) })).status, 403);
+  assert.equal((await home.post("/api/sign-in", { username: "alex", password, code: totpCode(secret, nowStep() + 1) })).status, 403);
   assert.equal((await home.post("/api/join/look", { token: "x" })).status, 403);
   home.jar["booboo-screen"] = parent.jar.booboo;
   home.jar.booboo = parent.jar.booboo;
@@ -68,7 +68,7 @@ test("over the internet the cookie is secure, and other sites' names and request
   const s = await start(t);
   const b = s.browser("main", "home-pc.tail1234.ts.net:8443");
   const token = s.app.auth.makeInvite({ kind: "setup", role: "admin", name: "", hours: 1 });
-  const { made } = await s.join(b, token, "jess");
+  const { made } = await s.join(b, token, "alex");
   assert.match(made.headers["set-cookie"][0], /^__Host-booboo=.*HttpOnly; SameSite=Lax;.*Secure$/);
   assert.equal((await b.call("POST", "/api/me", { theme: "sage" }, { origin: "https://evil.example" })).status, 403);
   assert.equal((await b.call("POST", "/api/me", { theme: "sage" }, { origin: undefined })).status, 403);
@@ -105,17 +105,17 @@ test("a reset link signs the person's other devices out and replaces their codes
   const token = (await admin.post("/api/logins/1/reset")).data.link.split("#join=")[1];
   const b = s.browser();
   const look = await b.post("/api/join/look", { token });
-  assert.equal(look.data.username, "jess");
+  assert.equal(look.data.username, "alex");
   assert.equal((await b.post("/api/join", { token, password: "another long password", code: totpCode(look.data.secret, nowStep()) })).status, 200);
   assert.equal((await admin.get("/api/photos")).status, 401);
-  assert.equal((await s.browser().post("/api/sign-in", { username: "jess", password: "another long password", code: made.data.backupCodes[1] })).status, 401);
+  assert.equal((await s.browser().post("/api/sign-in", { username: "alex", password: "another long password", code: made.data.backupCodes[1] })).status, 401);
 });
 
 test("changing a password signs other devices out but not this one", async (t) => {
   const s = await start(t);
   const { b, secret, password } = await s.parent();
   const other = s.browser();
-  await other.post("/api/sign-in", { username: "jess", password, code: totpCode(secret, nowStep() + 1) });
+  await other.post("/api/sign-in", { username: "alex", password, code: totpCode(secret, nowStep() + 1) });
   assert.equal((await b.post("/api/me/password", { password: "nope nope nope", newPassword: "a brand new password" })).status, 400);
   assert.equal((await b.post("/api/me/password", { password, newPassword: "a brand new password" })).status, 200);
   assert.equal((await b.get("/api/photos")).status, 200);

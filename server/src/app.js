@@ -11,6 +11,7 @@ const { makeAuth } = require("./auth");
 const { makeCalendar } = require("./calendar");
 const { makeWeather } = require("./weather");
 const { makePhotos } = require("./photos");
+const { makeUpdates } = require("./updates");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
@@ -41,7 +42,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null }) {
   const auth = makeAuth(store);
   const live = new Set();
   const tell = (what) => {
@@ -53,6 +54,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }
   const calendar = makeCalendar(store, { fetch, onChange: () => tell("events") });
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
   const photos = makePhotos(store);
+  const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
   const pairing = new Map(); // secret hash -> { code, until, token }
   const pairLimit = new Limiter(20, 10 * 60000);
@@ -86,7 +88,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), updateReady: c.user.role === "admin" && updates.ready() };
       if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status() };
       return base;
     }],
@@ -258,6 +260,13 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }
       return changed("photos", { ok: true });
     }],
 
+    /* Updates */
+    "GET /api/update": ["admin", (c) => updates.view({ again: c.query.get("again") === "1" })],
+    "POST /api/update": ["admin", async () => {
+      await updates.start();
+      return updates.view();
+    }],
+
     "GET /api/server": ["admin", () => ({ version, publicAddress: readPublicAddress(), lastBackup: store.lastBackup(), dataDir: store.dataDir })],
   };
   function inviteAnswer(c, token) {
@@ -415,6 +424,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }
       if (live.size) calendar.tohyee.poll();
     }, 25000),
     setInterval(() => weather.poll(), 5 * 60000),
+    setInterval(() => updates.poll(), 30 * 60000),
   ];
   for (const t of timers) t.unref();
   const limits = { headersTimeout: 15000, requestTimeout: 60000 };
@@ -422,6 +432,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }
     auth,
     calendar,
     weather,
+    updates,
     main: http.createServer(limits, handler("main")),
     home: http.createServer(limits, handler("home")),
     close() {
