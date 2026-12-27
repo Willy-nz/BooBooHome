@@ -85,6 +85,7 @@ try {
   Check @('update', $state, $newest)
   Assert ((Get-Service BooBooHome).Status -eq 'Running') 'the service is running after the update'
   Check @('again', $state)
+  for ($i = 0; $i -lt 60 -and (Get-Process 'BooBooHomeSetup*' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
   Install 'back-to-this-build'
   Assert ((Invoke-RestMethod 'http://localhost:8099/api/health').version -eq $mine) "this build ($mine) is back for the rest"
 

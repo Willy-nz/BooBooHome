@@ -75,7 +75,14 @@ async function join(link, password) {
         await new Promise((r) => setTimeout(r, 3000));
         // It goes away while it's being replaced.
         const health = await browser(MAIN)("GET", "/api/health").catch(() => null);
-        if (health && health.version === z) break;
+        if (health && health.version === z) {
+          // 0.2.0 is running before its installer has closed, and only 0.3.0 and later can say when the updater has finished.
+          const end = await b("GET", "/api/update").catch(() => null);
+          if (end === null || (end.progress && end.progress.state === "done")) {
+            console.log(end ? `  ${end.progress.message}` : "  (this version can't say when it's finished)");
+            break;
+          }
+        }
         const now = await b("GET", "/api/update").catch(() => null);
         if (now && now.progress && now.progress.message !== said) console.log(`  ${(said = now.progress.message)}`);
         assert.notEqual(now && now.progress && now.progress.state, "failed", said);
