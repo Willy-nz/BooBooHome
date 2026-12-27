@@ -188,6 +188,12 @@
       if (e.data === "events") await loadEvents();
       else if (e.data === "weather") await loadWeather();
       else if (e.data === "photos") await loadPhotos();
+      else if (e.data === "music") {
+        if (!S.state.music.speakers) return load();
+        await loadNow();
+        if (!over.firstChild) drawMusic();
+        return;
+      }
       else return load();
       draw();
     });
@@ -230,6 +236,7 @@
     S.sub = null;
     window.scrollTo(0, 0);
     draw();
+    if (page === "music") { loadNow().then(function () { drawMusic(); }); if (S.state.music.plex.linked) loadList(); }
   }
 
   /* ---- Sheets ---- */
@@ -500,17 +507,199 @@
     })));
   }
 
+  /* ---- Music: Plex on the Sonos speakers ---- */
+  const M = { now: null, problem: "", none: false, at: 0, tab: "albums", lists: {}, open: null, inside: null, words: "", found: null, group: "", rooms: [], busy: false };
+  function musicOn() { const m = S.state && S.state.music; return Boolean(m && (m.plex.linked || m.speakers)); }
+  function takeNow(value) { M.now = value.groups; M.problem = ""; M.none = false; M.at = Date.now(); }
+  async function loadNow() {
+    try { takeNow(await api("GET", "/api/music/now")); } catch (e) { note(e); M.none = e.code === "no_speakers"; M.problem = e.message; if (M.none) M.now = null; }
+  }
+  /** The group being looked after: the one picked, or what's playing, or the first. */
+  function musicGroup() {
+    const all = M.now || [];
+    const has = function (id) { return all.filter(function (g) { return g.rooms.some(function (r) { return r.id === id; }); })[0]; };
+    return has(M.group) || all.filter(function (g) { return g.playing; })[0] || all[0] || null;
+  }
+  function roomNames(g) { return g.rooms.map(function (r) { return r.name; }).join(" + "); }
+  async function musicTap(where, body) { takeNow(await api("POST", "/api/music/" + where, body)); drawMusic(); }
+  function musicIcon(kind) {
+    const s = svg(1.6, [["path", { fill: "currentColor", d: { play: "M20 12v48l40-24Z", pause: "M18 12h13v48H18ZM41 12h13v48H41Z", next: "M12 14v44l32-22ZM48 14h10v44H48Z", previous: "M60 14v44L28 36ZM14 14h10v44H14Z" }[kind] }]]);
+    return s;
+  }
+  function cover(src, cls) {
+    const box = h("div", { class: "cover " + (cls || "") });
+    if (src) box.appendChild(h("img", { src: src, alt: "", loading: "lazy", onerror: function (e) { e.target.style.display = "none"; } }));
+    return box;
+  }
+  function playKeys(g, small) {
+    const key = function (kind, label, cls) { return button("mkey " + (cls || ""), musicIcon(kind), doing(function () { return musicTap("control", { group: g.id, action: kind }); }), { "aria-label": label }); };
+    const main = key(g.playing ? "pause" : "play", g.playing ? "Pause" : "Play", "main");
+    return h("div", { class: "row mkeys" }, small ? null : key("previous", "Song before"), main, key("next", "Next song"));
+  }
+  function volumeKeys(what, label) {
+    const step = function (by, sign, word) { return button("mkey", sign, doing(function () { return musicTap("volume", Object.assign({ by: by }, what)); }), { "aria-label": label + " " + word }); };
+    return h("div", { class: "row mkeys" }, step(-4, "−", "quieter"), step(4, "+", "louder"));
+  }
+  /** What's on, for the home page. Only there while something plays. */
+  function musicStrip() {
+    if (!musicOn() || !M.now) return null;
+    const g = M.now.filter(function (x) { return x.playing; })[0];
+    if (!g) return null;
+    return h("section", { class: "card row mstrip" }, button("row grow", [cover(g.art, "tiny"), h("div", { class: "grow" }, h("p", { class: "one" }, h("b", {}, g.title || "Playing")), h("p", { class: "q small one" }, [g.artist, roomNames(g)].filter(Boolean).join(" · ")))], function () { go("music"); }, { "aria-label": "Open music" }), playKeys(g, true));
+  }
+  function nowCard() {
+    const g = musicGroup();
+    if (!g) return h("section", { class: "card col mnow" }, h("p", {}, M.problem || "Looking for your speakers…"), M.problem ? button("btn2", "Look again", doing(async function () { await loadNow(); drawMusic(); })) : null);
+    const others = M.now.filter(function (x) { return x !== g; });
+    return h("section", { class: "card col mnow" },
+      M.problem ? h("p", { class: "warn small" }, M.problem) : null,
+      h("div", { class: "row" }, cover(g.art, "mid"), h("div", { class: "grow" }, bigger(g.title || "Nothing playing", 1.5), g.artist ? h("p", {}, g.artist) : null, h("p", { class: "q small" }, [roomNames(g), g.source && g.source !== "Plex" && g.source !== g.title ? "from " + g.source : ""].filter(Boolean).join(", ")))),
+      h("div", { class: "row mbar" }, playKeys(g), h("div", { class: "grow" }), volumeKeys({ group: g.id }, "Everything")),
+      h("div", { class: "row" }, button("btn2 grow", "Speakers", speakersSheet), others.length && others.some(function (x) { return x.playing; }) ? h("p", { class: "small q grow" }, "Also on: " + others.filter(function (x) { return x.playing; }).map(roomNames).join(", ")) : null));
+  }
+  function speakersSheet() {
+    const g = musicGroup();
+    if (!g) return;
+    const after = function (work) { return doing(async function () { await work(); speakersSheet(); }); };
+    const rooms = M.now.reduce(function (list, x) { return list.concat(x.rooms.map(function (r) { return { r: r, group: x }; })); }, []).sort(function (a, b) { return a.r.name.localeCompare(b.r.name); });
+    sheet("Speakers", h("p", {}, "Tap a speaker to add it or take it out."), h("section", { class: "card" }, rooms.map(function (x) {
+      const on = x.group === g;
+      return h("div", { class: "link row" }, button("chip grow", (on ? "✓ " : "") + x.r.name + (!on && x.group.playing ? " (playing something else)" : ""), after(async function () {
+        const leaving = on && x.r.id === g.id;
+        const stays = leaving ? (g.rooms.filter(function (r) { return r.id !== x.r.id; })[0] || x.r).id : g.id;
+        await musicTap("room", { group: g.id, room: x.r.id, on: !on });
+        M.group = stays;
+        drawMusic();
+      }), { "aria-pressed": String(on) }), h("p", { class: "q mvol" }, x.r.volume === null ? "" : String(x.r.volume)), volumeKeys({ room: x.r.id }, x.r.name));
+    })), M.now.length > 1 ? h("div", { class: "col" }, h("p", {}, "Or look after a different one:"), h("div", { class: "chips" }, M.now.map(function (x) { return button("chip", roomNames(x), function () { M.group = x.id; speakersSheet(); drawMusic(); }, { "aria-pressed": String(x === g) }); }))) : null);
+    const box = over.querySelector(".sheet");
+    // The volume buttons change the numbers shown here too.
+    Array.prototype.forEach.call(box.querySelectorAll(".link .mkey"), function (b) { b.addEventListener("click", function () { setTimeout(function again() { if (!document.contains(b)) return; if (b.disabled) return void setTimeout(again, 100); speakersSheet(); }, 100); }); });
+  }
+  async function playIt(item, more) {
+    const g = musicGroup();
+    if (!g) throw new Error(M.problem || "No speakers found yet.");
+    const rooms = [g.id].concat(g.rooms.map(function (r) { return r.id; }).filter(function (id) { return id !== g.id; }));
+    toast("Starting…");
+    const r = await api("POST", "/api/music/play", Object.assign({ kind: item.kind, id: item.id, rooms: rooms }, more || {}));
+    M.group = g.id;
+    takeNow(r);
+    toast("Playing on " + roomNames(g) + ".");
+    drawMusic();
+  }
+  async function loadList(more) {
+    const tab = M.tab;
+    if (tab === "search") return;
+    const have = M.lists[tab];
+    if (have && !more) return;
+    const from = more && have ? have.items.length : 0;
+    try {
+      const r = await api("GET", "/api/music/browse?what=" + tab + "&from=" + from);
+      M.lists[tab] = { items: from ? have.items.concat(r.items) : r.items, more: r.more };
+    } catch (e) { note(e); if (more) throw e; M.lists[tab] = { items: [], more: false, problem: e.message }; }
+    drawMusic();
+  }
+  async function openItem(item) {
+    M.open = { item: item, back: M.open };
+    M.inside = null;
+    drawMusic(true);
+    try { const r = await api("GET", "/api/music/inside?kind=" + item.kind + "&id=" + item.id); if (M.open && M.open.item === item) M.inside = r.items; } catch (e) { M.open = M.open && M.open.back; toast(e.message); }
+    drawMusic();
+  }
+  function tiles(list) {
+    return h("div", { class: "tiles" }, list.map(function (x) {
+      return button("tile", [cover(x.art ? "/api/music/art/" + x.id : null), h("b", { class: "one" }, x.title), h("span", { class: "q small one" }, x.kind === "playlist" ? x.songs + (x.songs === 1 ? " song" : " songs") : x.kind === "artist" ? "Artist" : x.artist)], function () { openItem(x); });
+    }));
+  }
+  function songRow(x, go) { return button("link", [h("span", { class: "grow" }, x.title, x.artist ? h("span", { class: "q small" }, h("br"), x.artist) : null), x.seconds ? h("span", { class: "q small" }, Math.floor(x.seconds / 60) + ":" + pad(x.seconds % 60)) : null], doing(go)); }
+  function library() {
+    if (!S.state.music.plex.linked) return h("section", { class: "card col" }, bigger("Link Plex to choose music here", 1.4), S.state.me && S.state.me.role === "admin" ? button("btn", "Link Plex", plexSheet) : h("p", {}, "On your phone, open BooBooHome, then More, then Plex music. You can still pause, skip and turn things up here."));
+    if (M.open) {
+      const x = M.open.item;
+      const songs = (M.inside || []).filter(function (s) { return s.kind === "track"; });
+      const deeper = (M.inside || []).filter(function (s) { return s.kind !== "track"; });
+      return h("div", { class: "col" }, h("div", { class: "row" }, button("btn2", "‹ Back", function () { M.open = M.open.back; M.inside = null; if (M.open) { const i = M.open.item; M.open = M.open.back; openItem(i); } else drawMusic(true); }), h("div", { class: "grow" }, bigger(x.title, 1.4), x.artist ? h("p", { class: "q" }, x.artist) : null)),
+        h("div", { class: "row" }, button("btn", "Play", doing(function () { return playIt(x); })), button("btn2", "Shuffle", doing(function () { return playIt(x, { shuffle: true }); }))),
+        !M.inside ? h("p", { class: "q" }, "Loading…") : !M.inside.length ? h("p", { class: "q" }, "Nothing in here.") : [deeper.length ? tiles(deeper) : null, songs.length ? h("section", { class: "card" }, songs.map(function (s) { return songRow(s, function () { return playIt(x, { from: s.id }); }); })) : null]);
+    }
+    const tabs = h("div", { class: "chips" }, [["albums", "Albums"], ["playlists", "Playlists"], ["artists", "Artists"], ["search", "Search"]].map(function (t) { return button("chip", t[1], function () { M.tab = t[0]; drawMusic(true); loadList(); }, { "aria-pressed": String(M.tab === t[0]) }); }));
+    if (M.tab === "search") {
+      const words = h("input", { type: "search", required: true, autocomplete: "off", value: M.words, id: "music-words" });
+      words.addEventListener("input", function () { M.words = words.value; });
+      const f = M.found;
+      const songs = f ? f.filter(function (s) { return s.kind === "track"; }) : [];
+      const rest = f ? f.filter(function (s) { return s.kind !== "track"; }) : [];
+      return h("div", { class: "col" }, tabs, h("form", { class: "col", onsubmit: doing(async function () { M.found = (await api("GET", "/api/music/browse?what=search&q=" + encodeURIComponent(words.value))).items; words.blur(); drawMusic(); }) }, field("Song, album or artist", words), h("button", { type: "submit", class: "btn" }, "Search")),
+        f && !f.length ? h("p", {}, "Nothing in your Plex by that name.") : null, rest.length ? tiles(rest) : null, songs.length ? h("section", { class: "card" }, songs.map(function (s) { return songRow(s, function () { return playIt(s); }); })) : null);
+    }
+    const list = M.lists[M.tab];
+    return h("div", { class: "col" }, tabs, !list ? h("p", { class: "q" }, "Loading…") : list.problem ? h("div", { class: "col" }, h("p", { class: "warn" }, list.problem), button("btn2", "Try again", doing(function () { delete M.lists[M.tab]; return loadList(); }))) : list.items.length ? tiles(list.items) : h("p", {}, M.tab === "playlists" ? "No music playlists in your Plex yet." : "Nothing here yet."),
+      list && list.more ? button("btn2 wide", "Show more", doing(function () { return loadList(true); })) : null);
+  }
+  function musicBody() { return h("div", { class: "music" }, nowCard(), h("div", { class: "mlib", id: "mlib" }, library())); }
+  /** Redraws, keeping the place in the list, and never while someone's typing. */
+  function drawMusic(top) {
+    if (S.page !== "music" && S.page !== "home" && S.page !== "today") return;
+    if (document.activeElement && document.activeElement.id === "music-words") {
+      const card = document.querySelector(".mnow");
+      if (card) card.parentNode.replaceChild(nowCard(), card);
+      return;
+    }
+    const old = document.getElementById("mlib");
+    const at = old && !top ? old.scrollTop : 0;
+    draw();
+    const lib = document.getElementById("mlib");
+    if (lib) lib.scrollTop = at;
+    if (top) window.scrollTo(0, 0);
+  }
+  function plexSheet() {
+    const p = S.state.music.plex;
+    if (p.linked) {
+      return void sheet("Plex music", h("p", {}, "Linked to " + p.name + "."), p.problem ? h("p", { class: "warn" }, p.problem) : null, button("btn2 wide", "Unlink", confirming("Tap again to unlink", async function () { await api("DELETE", "/api/music/plex"); M.lists = {}; M.open = null; M.found = null; closeSheet(); await load(); })), h("p", { class: "small q" }, "Unlinking doesn't change anything in Plex."));
+    }
+    const place = h("div", { class: "col" }, button("btn wide", "Start", doing(async function () {
+      const r = await api("POST", "/api/music/plex/start", {});
+      clear(place);
+      put(place, [h("a", { class: "btn wide", href: r.url, target: "_blank", rel: "noopener" }, "Sign in on Plex's page"), h("p", { class: "q", "aria-live": "polite" }, "Come back here after. It links by itself.")]);
+      (async function wait() {
+        while (document.contains(place)) {
+          await new Promise(function (go) { setTimeout(go, 2500); });
+          if (!document.contains(place)) return;
+          try {
+            const c = await api("POST", "/api/music/plex/check", {});
+            if (c.linked) { closeSheet(); M.lists = {}; await load(); return void toast("Linked to " + c.name + "."); }
+            if (c.gone) { closeSheet(); return void toast("That ran out of time. Start again when you're ready."); }
+          } catch (e) {
+            if (e.message.indexOf("minute") < 0 && e.message.indexOf("Wi-Fi") < 0) { clear(place); put(place, h("p", { class: "warn" }, e.message)); return; }
+          }
+        }
+      })();
+    })));
+    sheet("Plex music", h("p", {}, "This lets the kitchen screen play your Plex music on your Sonos speakers. You sign in on Plex's own page, so BooBooHome never sees your Plex password."), place, h("p", { class: "small q" }, "Use the Plex account that has your music."));
+  }
+  // While music is on show, look every few seconds, so songs change by themselves.
+  setInterval(function () {
+    if (!musicOn() || document.hidden || M.busy || dragging) return;
+    const near = S.page === "music" || S.page === "home" || S.page === "today";
+    if (!near || Date.now() - M.at < (M.problem ? 20000 : S.page === "music" ? 4000 : 9000)) return;
+    M.busy = true;
+    const was = JSON.stringify([M.now, M.problem]);
+    const strip = function (text) { return text.replace(/"at":\d+/g, ""); };
+    loadNow().then(function () { M.busy = false; M.at = Date.now(); if (strip(was) !== strip(JSON.stringify([M.now, M.problem])) && !over.firstChild) drawMusic(); });
+  }, 1000);
+
   /* ---- The kitchen screen ---- */
   function knav() {
     const items = [["photo", "Photos"], ["home", "Home"], ["week", "Week"]];
+    if (musicOn()) items.push(["music", "Music"]);
     if (S.state.tohyee.linked && S.state.tohyee.summary) items.push(["business", shortName(S.state.tohyee.organisation || "Business")]);
     return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
-  function kpage(title, body, actions) {
+  function kpage(title, body, actions, strip) {
     const wide = window.innerWidth > window.innerHeight;
     return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") }, h("div", { class: "kin" },
       h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, button("btn2", "Colours", themeSheet), button("btn", "+ Add", function () { eventSheet(null, { date: S.page === "week" && S.start > today() ? S.start : today() }); })),
-      tohyeeWarning(), body, knav()));
+      tohyeeWarning(), body, strip, knav()));
   }
   function weekWord(start) { return start === today() ? "The next 7 days" : "From " + sayDate(start); }
   async function turn(days) {
@@ -569,7 +758,7 @@
             return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
               eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), jobsLine(jobsOn(S.near, d)));
           }))),
-        h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null);
+        h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, musicStrip());
     },
     week: function () {
       const people = S.state.people;
@@ -590,6 +779,7 @@
       if (cols.length > 6) table.style.minWidth = 5 + cols.length * 8.5 + "rem";
       return kpage(weekWord(S.start), h("div", { class: "wk" }, table), [button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })]);
     },
+    music: function () { return kpage("Music", musicBody(), null); },
     business: function () { return kpage(S.state.tohyee.organisation || "Business", businessCards(), null); },
   };
   function sized(node, width) { node.style.width = width; return node; }
@@ -629,7 +819,7 @@
 
   /* ---- Phones ---- */
   function ptabs() {
-    return h("nav", { class: "tabs" }, [["today", "Today"], ["week", "Week"], ["photos", "Photos"], ["more", "More"]].map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
+    return h("nav", { class: "tabs" }, [["today", "Today"], ["week", "Week"], ["photos", "Photos"]].concat(musicOn() ? [["music", "Music"]] : [], [["more", "More"]]).map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
   function ppage(title, action) {
     const main = h("main", { class: "phone col" }, h("div", { class: "row" }, h("h1", { class: "t grow" }, title), action), tohyeeWarning());
@@ -651,7 +841,7 @@
       const w = S.weather;
       return ppage(S.state.me.name ? greeting() + ", " + S.state.me.name : greeting(), null, nextStep(),
         h("section", { class: "card row" }, w ? skyPicture(w.now.sky, 3.6) : null, h("div", { class: "grow" }, bigger(sayDate(t), 1.35), w ? h("p", { class: "q" }, weatherLine() + ". " + w.days[0].min + "° to " + w.days[0].max + "° in " + w.place) : null)),
-        packCard(), dayList(S.near, [t, addDays(t, 1)], { words: true }), button("btn wide", "+ Add to the calendar", function () { eventSheet(null, { date: t }); }));
+        packCard(), musicStrip(), dayList(S.near, [t, addDays(t, 1)], { words: true }), button("btn wide", "+ Add to the calendar", function () { eventSheet(null, { date: t }); }));
     },
     week: function () {
       return ppage("Week", null, h("div", { class: "row" }, h("p", { class: "grow" }, weekWord(S.start)), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })),
@@ -666,6 +856,7 @@
         shown.length ? h("div", { class: "photos" }, shown.map(function (p) { return button("", h("img", { src: "/photos/" + p.id + ".jpg", alt: "Photo added by " + p.addedBy, loading: "lazy" }), function () { photoSheet(p); }); })) : h("p", { class: "q" }, "None yet."),
         S.photos.length > shown.length ? button("btn2 wide", "Show more", function () { S.more = (S.more || 60) + 60; draw(); }) : null);
     },
+    music: function () { return ppage("Music", null, musicBody()); },
     more: function () {
       const admin = S.state.me.role === "admin";
       const item = function (name, about, act) { return button("link", [h("span", { class: "grow" }, name, about ? h("span", { class: "q small" }, h("br"), about) : null), h("span", { "aria-hidden": "true" }, "›")], act); };
@@ -676,7 +867,8 @@
           item("Kitchen screen", "Link the screen on the wall", doing(screensSheet)),
           item("Logins", "Add someone's phone", doing(loginsSheet)),
           item("Weather", s.household.place || "Pick your town", placeSheet),
-          item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet)) : null,
+          item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
+          item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet)) : null,
         s.tohyee.linked && s.tohyee.summary ? h("section", { class: "card" }, item(shortName(s.tohyee.organisation || "Business"), "Orders and jobs", function () { sheet(s.tohyee.organisation, businessCards()); })) : null,
         h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),

@@ -40,10 +40,10 @@ function fakeTohyee(key) {
   return t;
 }
 
-async function start(t, { fetch } = {}) {
+async function start(t, { fetch, sonosOptions } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "booboo-"));
   const store = openStore(dir);
-  const app = makeApp({ store, version: "test", fetch: fetch || (async () => { throw new TypeError("no network in tests"); }) });
+  const app = makeApp({ store, version: "test", sonosOptions, fetch: fetch || (async () => { throw new TypeError("no network in tests"); }) });
   await new Promise((r) => app.main.listen(0, "127.0.0.1", r));
   await new Promise((r) => app.home.listen(0, "127.0.0.1", r));
   t.after(() => {

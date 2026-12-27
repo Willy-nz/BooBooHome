@@ -26,6 +26,7 @@ foreach ($dir in @('app', 'node', 'service', 'scripts', 'tray')) { New-Item -Ite
 New-Item -ItemType Directory -Force -Path $downloads | Out-Null
 
 Write-Host "== BooBooHome $version"
+Copy-Item (Join-Path (Split-Path $server) 'THIRD-PARTY.md') (Join-Path $stage 'app')
 foreach ($item in @('package.json', 'package-lock.json', 'src', 'public')) { Copy-Item -Recurse (Join-Path $server $item) (Join-Path $stage 'app') }
 & npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix (Join-Path $stage 'app')
 if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }

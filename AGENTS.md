@@ -1,6 +1,6 @@
 # BooBooHome development
 
-The owner chose (27 Dec 2026) our own program in front, with Home Assistant behind it. `server/` is the application: logins, the kitchen screen, phones, calendar, photos, and later meals, lists and goals. Home Assistant runs devices (heaters, cameras, Sonos) and is not connected yet. Read `docs/ARCHITECTURE.md` before changing this.
+The owner chose (27 Dec 2026) our own program in front, with Home Assistant behind it. `server/` is the application: logins, the kitchen screen, phones, calendar, photos, and later meals, lists and goals. It also plays Plex music on Sonos itself, with no Home Assistant (the owner's choice, 28 Dec 2026). Home Assistant is for other devices (heaters, cameras) and is not connected yet. Read `docs/ARCHITECTURE.md` before changing this.
 
 ## The server (`server/`, `installer/windows/`)
 

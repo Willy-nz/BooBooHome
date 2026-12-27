@@ -12,6 +12,7 @@ const { makeCalendar } = require("./calendar");
 const { makeWeather } = require("./weather");
 const { makePhotos } = require("./photos");
 const { makeUpdates } = require("./updates");
+const { makeMusic } = require("./music");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
@@ -50,7 +51,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, sonosOptions }) {
   const auth = makeAuth(store);
   const startedAt = Date.now();
   const live = new Set();
@@ -63,6 +64,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const calendar = makeCalendar(store, { fetch, onChange: () => tell("events") });
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
   const photos = makePhotos(store);
+  const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
   const pairing = new Map(); // secret hash -> { code, until, token }
@@ -97,8 +99,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), updateReady: c.user.role === "admin" && updates.ready() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status() };
       return base;
     }],
 
@@ -269,6 +271,26 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       return changed("photos", { ok: true });
     }],
 
+    /* Music */
+    "GET /api/music/now": ["family", () => music.now()],
+    "GET /api/music/browse": ["family", (c) => music.plex.browse(c.query.get("what"), c.query.get("q"), c.query.get("from"))],
+    "GET /api/music/inside": ["family", async (c) => ({ items: await music.plex.inside(c.query.get("kind"), c.query.get("id")) })],
+    "POST /api/music/play": ["family", (c) => music.play(c.body)],
+    "POST /api/music/control": ["family", (c) => music.control(c.body)],
+    "POST /api/music/volume": ["family", (c) => music.volume(c.body)],
+    "POST /api/music/room": ["family", (c) => music.room(c.body)],
+    "POST /api/music/plex/start": ["admin", () => music.plex.startLink()],
+    "POST /api/music/plex/check": ["admin", async () => {
+      const r = await music.plex.checkLink();
+      if (r.linked) tell("state");
+      return r;
+    }],
+    "DELETE /api/music/plex": ["admin", () => {
+      music.plex.unlink();
+      tell("state");
+      return { ok: true };
+    }],
+
     /* Updates */
     "GET /api/update": ["admin", (c) => updates.view({ again: c.query.get("again") === "1" })],
     "POST /api/update": ["admin", async () => {
@@ -409,6 +431,16 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800, immutable" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }
+        // A speaker fetching a song. Speakers can't sign in; the address itself is the proof (music.js).
+        const song = door === "home" && reading && /^\/music\/song\/(\d{1,12})-([ac])-([\w-]{32})\.(\w{2,4})$/.exec(url.pathname);
+        if (song) return await music.song(request, response, song[1], song[2], song[3], song[4]);
+        const cover = reading && (/^\/api\/music\/art\/(\d{1,12})$/.exec(url.pathname) || (url.pathname === "/api/music/cover" && [null, null]));
+        if (cover) {
+          allow("family");
+          const picture = cover[1] ? await music.plex.picture(cover[1]) : await music.cover(url.searchParams.get("group"));
+          response.writeHead(200, { "content-type": picture.type, "content-length": picture.body.length, "cache-control": "private, max-age=86400" });
+          return response.end(request.method === "HEAD" ? undefined : picture.body);
+        }
         if (url.pathname.startsWith("/api/")) {
           let known = false;
           for (const route of table) {
@@ -466,6 +498,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     calendar,
     weather,
     updates,
+    music,
     main: http.createServer(limits, handler("main")),
     home: http.createServer(limits, handler("home")),
     close() {

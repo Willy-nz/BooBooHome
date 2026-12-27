@@ -61,6 +61,7 @@ backUp();
 setInterval(backUp, 3600000).unref();
 app.weather.poll();
 app.updates.poll();
+app.music.warm();
 app.calendar.tohyee.poll();
 
 let stopping = false;

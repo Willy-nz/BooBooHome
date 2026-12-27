@@ -9,7 +9,9 @@ BooBooHome's own server (`server/`) is the application people see and sign in to
 - **Tohyee** is reached with a revocable screen key over `/api/screens/v1` (calendar and counts). Who an event is for is kept in BooBooHome, because Tohyee has no field for it. If Tohyee is away the last known calendar shows, marked with its time.
 - **Home Assistant**, when connected, is called by the server with its own access token. Browsers never get that token.
 
-Not built yet: Home Assistant connection, music, cameras, meals, lists, goals, profiles' details.
+Music (0.4.0): the server plays the family's Plex music on their Sonos speakers itself (`src/music.js`, `plex.js`, `sonos.js`). The owner chose this on 28 Dec 2026 over running Home Assistant for it. The way it talks to the speakers follows Home Assistant's and SoCo's code, credited in `THIRD-PARTY.md`. A speaker fetches each song from the server, on the home-network port, at a signed address; it never gets the Plex sign-in, and Plex needn't be linked in the Sonos app.
+
+Not built yet: Home Assistant connection, cameras, meals, lists, goals, profiles' details.
 
 Where the rest of this page describes the application or its logins, this decision comes first; it still applies to the Home Assistant part.
 

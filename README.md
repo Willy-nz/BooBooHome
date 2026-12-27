@@ -4,7 +4,7 @@ A family's kitchen screen and phone app, run on their own Windows server: calend
 
 **To install it, see [docs/KITCHEN-SERVER.md](docs/KITCHEN-SERVER.md).**
 
-Home Assistant will run the devices (heaters, cameras, Sonos) behind it. It isn't connected yet, and BooBooHome doesn't need it. The rest of this page is about Home Assistant.
+Home Assistant will run the devices (heaters, cameras) behind it. Plex music on Sonos speakers is built in and doesn't need it. It isn't connected yet, and BooBooHome doesn't need it. The rest of this page is about Home Assistant.
 
 ## Start Home Assistant
 
