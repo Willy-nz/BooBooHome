@@ -11,10 +11,9 @@ cd $HOME\Downloads
 curl.exe -Lo frame.apk https://github.com/Willy-nz/BooBooHome/releases/download/frame-v1.0.0/BooBooHomeFrame-1.0.0.apk
 .\platform-tools\adb.exe install -r frame.apk
 .\platform-tools\adb.exe shell am start -n nz.booboohome.frame/.FrameActivity --es address http://192.168.1.20:8098 --ei turn 1
-.\platform-tools\adb.exe shell pm set-home-activity nz.booboohome.frame/.FrameActivity
 ```
 
-The address is in the BooBooHome window on the server, under Kitchen screen. `turn` is 0 landscape, 1 portrait, 2 and 3 the same upside down. The last line makes it open when the frame is turned on.
+The address is in the BooBooHome window on the server, under Kitchen screen. `turn` is 0 landscape, 1 portrait, 2 and 3 the same upside down. It opens by itself when the frame is turned on. (On Android 7 and newer, also run `adb shell cmd package set-home-activity nz.booboohome.frame/.FrameActivity`.)
 
 **Its settings:** hold a finger in the top left corner for three seconds. Turn the picture, change the address, Wi-Fi, Android settings, reload.
 

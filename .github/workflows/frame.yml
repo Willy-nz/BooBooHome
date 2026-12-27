@@ -53,6 +53,36 @@ jobs:
           ram-size: 1536M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -skin 1920x1080
           script: ./frame/test/emulator.sh
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: frame/out/BooBooHomeFrame-${{ steps.build.outputs.version }}.apk
+          key: frame-${{ github.run_id }}
+
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --omit=dev
+        working-directory: server
+      - id: build
+        name: Build
+        run: |
+          ./frame/build.sh
+          version=$(tr -d '[:space:]' < frame/version.txt)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "frame/out/BooBooHomeFrame-$version.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Let the emulator run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
       # The Android 6 emulator's browser is from 2015, far older than the frame's (107), so the page itself is tried on a newer one.
       - name: Newer Android, with the real page
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
@@ -62,14 +92,9 @@ jobs:
           ram-size: 2048M
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -skin 1920x1080
           script: ./frame/test/emulator.sh page
-      - if: github.event_name == 'push'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
-        with:
-          path: frame/out/BooBooHomeFrame-${{ steps.build.outputs.version }}.apk
-          key: frame-${{ github.run_id }}
 
   release:
-    needs: try
+    needs: [try, page]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
