@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: frame-${{ github.ref }}
+  group: frame-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
