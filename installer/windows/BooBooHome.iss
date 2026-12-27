@@ -85,7 +85,7 @@ begin
   Result := '';
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM BooBooHomeTray.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -Command "$s = Get-Service BooBooHome -ErrorAction SilentlyContinue; if ($s) { try { Stop-Service BooBooHome -Force -ErrorAction Stop; $s.WaitForStatus(''Stopped'', ''00:00:40'') } catch { exit 1 } }"',
+    '-NoProfile -Command "$s = Get-Service BooBooHome -ErrorAction SilentlyContinue; if ($s) { try { Stop-Service BooBooHome -Force -ErrorAction Stop; $s.WaitForStatus(''Stopped'', ''00:00:40'') } catch { exit 1 } }; exit 0"',
     '', SW_HIDE, ewWaitUntilTerminated, Code);
   if Code <> 0 then
     Result := 'BooBooHome couldn''t be stopped for the update, so nothing was changed. Restart the computer, then run this again.';
