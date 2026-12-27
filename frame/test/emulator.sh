@@ -8,7 +8,7 @@ export BOOBOOHOME_DATA=$RUNNER_TEMP/frame-data-$RANDOM TZ=Pacific/Auckland
 ok() { echo "ok  $1"; }
 no() { echo "FAILED: $1"; adb logcat -d | grep -iE "$app|chromium|AndroidRuntime" | tail -60; shot failed; exit 1; }
 shot() { adb exec-out screencap -p > "$RUNNER_TEMP/$1.png" || true; echo "PICTURE $1.png"; base64 -w 8000 "$RUNNER_TEMP/$1.png" | sed 's/^/PIC:/'; }
-front() { adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' | tr -d '\r'; }
+front() { adb shell dumpsys window | grep -E 'mCurrentFocus|mFocusedApp' | tr -d '\r'; }
 words() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml 2>/dev/null || true; }
 wait_words() { for _ in $(seq 1 25); do words | grep -q "$1" && return 0; sleep 2; done; return 1; }
 wait_front() { for _ in $(seq 1 40); do front | grep -q "$app" && return 0; sleep 3; done; return 1; }
