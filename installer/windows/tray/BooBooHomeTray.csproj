@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The icon by the clock. .NET Framework 4.8 comes with Windows 10 and 11, so nothing else is installed. -->
+  <!-- The icon by the clock and the server window. .NET Framework 4.8 comes with Windows 10 and 11, so nothing else is installed. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net48</TargetFramework>
@@ -15,6 +15,8 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="booboohome.ico" LogicalName="booboohome.ico" />
+    <EmbeddedResource Include="logo.png" LogicalName="logo.png" />
+    <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 </Project>

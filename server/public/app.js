@@ -825,7 +825,7 @@
     const r = await api("GET", "/api/logins");
     const name = h("input", { type: "text", required: true, maxlength: 40, autocomplete: "off" });
     const role = h("select", {}, h("option", { value: "admin" }, "Everything, including settings"), h("option", { value: "member" }, "Calendar and photos"));
-    sheet("Logins", r.publicAddress ? h("p", {}, "Phones use ", h("b", {}, r.publicAddress.replace("https://", ""))) : h("p", { class: "warn" }, "Phones can't connect yet. On the server, right-click the BooBooHome icon by the clock and choose “Turn on phone access”."),
+    sheet("Logins", r.publicAddress ? h("p", {}, "Phones use ", h("b", {}, r.publicAddress.replace("https://", ""))) : h("p", { class: "warn" }, "Phones can't connect yet. On the server, double-click the BooBooHome icon by the clock, open Phones, and turn it on."),
       h("section", { class: "card" }, r.users.map(function (u) {
         return h("div", { class: "link row" }, h("span", { class: "grow" }, u.name, h("span", { class: "q small" }, h("br"), u.username)), button("btn2", "Reset", confirming("Tap again", async function () { linkSheet(u.name, await api("POST", "/api/logins/" + u.id + "/reset", {})); })), u.id === S.state.me.id ? null : button("btn2", "Remove", confirming("Tap again", async function () { await api("DELETE", "/api/logins/" + u.id); await loginsSheet(); })));
       })),

@@ -36,16 +36,16 @@ Type: filesandordirs; Name: "{app}\app"
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{group}\BooBooHome"; Filename: "{app}\tray\BooBooHomeTray.exe"; Comment: "Open BooBooHome, and show its icon by the clock"
+Name: "{group}\BooBooHome"; Filename: "{app}\tray\BooBooHomeTray.exe"; Comment: "The server window, and the icon by the clock"
 Name: "{group}\Set up BooBooHome"; Filename: "{app}\tray\BooBooHomeTray.exe"; Parameters: "--setup"; Comment: "Make the first login"
 Name: "{group}\Turn on phone access"; Filename: "{app}\tray\BooBooHomeTray.exe"; Parameters: "--phones"; Comment: "Use BooBooHome from your phones, through Tailscale"
 Name: "{group}\Locked out of BooBooHome"; Filename: "{app}\tray\BooBooHomeTray.exe"; Parameters: "--unlock"; Comment: "Pick a new password at the server"
 
 [Registry]
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "BooBooHome"; ValueData: """{app}\tray\BooBooHomeTray.exe"""; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "BooBooHome"; ValueData: """{app}\tray\BooBooHomeTray.exe"" --start"; Flags: uninsdeletevalue
 
 [Run]
-Filename: "{app}\tray\BooBooHomeTray.exe"; Flags: nowait runasoriginaluser skipifsilent; Check: Worked
+Filename: "{app}\tray\BooBooHomeTray.exe"; Parameters: "--start"; Flags: nowait runasoriginaluser skipifsilent; Check: Worked
 Filename: "{code:OpenUrl}"; Description: "{code:OpenLabel}"; Flags: postinstall shellexec nowait skipifsilent runasoriginaluser; Check: Worked
 
 [UninstallRun]

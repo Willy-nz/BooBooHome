@@ -47,3 +47,22 @@ test("only admins can update, never a member or the kitchen screen", async (t) =
   assert.equal((await b.get("/api/update")).status, 200);
   for (const who of [member, screen, s.browser()]) for (const m of ["GET", "POST"]) assert.ok([401, 403].includes((await who.call(m, "/api/update", m === "POST" ? {} : null)).status));
 });
+
+test("the server's own window needs no sign-in, but nothing from outside can use it", async (t) => {
+  const s = await start(t);
+  const mine = { "x-booboohome-window": "1" };
+  const b = s.browser();
+  const seen = await b.call("GET", "/api/window", null, mine);
+  assert.equal(seen.data.setupNeeded, true);
+  assert.equal(seen.data.publicAddress, null);
+  fs.writeFileSync(path.join(s.dir, "public-url.txt"), "https://pc.tail1.ts.net:8443\r\n");
+  const rows = (await b.call("GET", "/api/window", null, mine)).data.qr;
+  assert.ok(rows.length >= 21 && rows.every((r) => r.length === rows.length && /^[01]+$/.test(r)));
+  assert.equal((await b.call("POST", "/api/window/backup", {}, mine)).status, 200);
+  const outside = [
+    [b, {}], [b, { ...mine, "x-forwarded-for": "203.0.113.5" }], [b, { ...mine, "tailscale-funnel-request": "?1" }],
+    [s.browser("main", "pc.tail1.ts.net:8443"), mine], [s.browser("home"), mine],
+  ];
+  for (const [who, headers] of outside) for (const [m, w] of [["GET", "/api/window"], ["POST", "/api/window/update"], ["POST", "/api/window/backup"]]) assert.equal((await who.call(m, w, m === "POST" ? {} : null, headers)).status, 404);
+  assert.equal((await b.call("POST", "/api/window/update", {}, { ...mine, origin: "https://evil.example" })).status, 403);
+});

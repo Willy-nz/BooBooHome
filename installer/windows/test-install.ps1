@@ -46,7 +46,14 @@ try {
   $tray = Start-Process (Join-Path $app 'tray\BooBooHomeTray.exe') -ArgumentList '--check' -Wait -PassThru
   Assert ($tray.ExitCode -eq 0) 'the tray icon program starts and finds the server'
 
+  $icon = Start-Process (Join-Path $app 'tray\BooBooHomeTray.exe') -ArgumentList '--start' -PassThru
+  Start-Sleep -Seconds 8
+  Assert (-not $icon.HasExited) 'the icon by the clock starts quietly and stays'
+  $run = (Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run').BooBooHome
+  Assert ($run -eq "`"$app\tray\BooBooHomeTray.exe`" --start") 'it comes back whenever someone signs in to Windows'
+
   Install 'update'
+  Assert ($icon.WaitForExit(1000)) 'an update closes the old icon'
   Check @('again', $state)
   $r = Tool @('-Action', 'restart')
   Assert ($r[0] -eq 'ok') 'Restart BooBooHome works'

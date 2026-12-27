@@ -3,24 +3,26 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace BooBooHome.Tray
 {
     /// <summary>
-    /// BooBooHome's icon by the clock: opens it, and does the few jobs that belong on the server itself.
+    /// BooBooHome's icon by the clock, and its window (MainWindow.cs).
     /// Jobs that need an administrator run scripts\tools.ps1, after Windows asks for permission.
     /// </summary>
     internal static class Program
     {
-        private const string Address = "http://localhost:8099";
         private const string Title = "BooBooHome";
+        private const string Settings = @"Software\BooBooHome";
         private static NotifyIcon icon;
         private static ToolStripMenuItem state;
-        private static bool working;
+        private static MainWindow window;
+        private static bool working, looking;
+        private static string told;
 
         [STAThread]
         private static int Main(string[] args)
@@ -28,83 +30,126 @@ namespace BooBooHome.Tray
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             var job = args.Length > 0 ? args[0] : "";
-            // For the installer's own test: starts, checks the server answers, and stops.
-            if (job == "--check") return Answers() ? 0 : 1;
-            if (job == "--setup") { RunTool("setup", null); return 0; }
-            if (job == "--phones") { RunTool("phones-on", null); return 0; }
+            // For the build: does the server answer, and pictures of the window with made-up details.
+            if (job == "--check") return Server.Look() != null ? 0 : 1;
+            if (job == "--pictures") return Pictures.Take(args[1], Picture("booboohome.ico"), Picture("logo.png"));
+            if (job == "--setup") { RunTool("setup", null, null); return 0; }
+            if (job == "--phones") { RunTool("phones-on", null, null); return 0; }
             if (job == "--unlock") { Unlock(); return 0; }
+            // "--start" is Windows starting it when someone signs in: only the icon, no window.
+            var quiet = job == "--start";
+            if (quiet && !IconAtSignIn) return 0;
 
             bool first;
             using (new Mutex(true, "BooBooHomeTray", out first))
+            using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, "BooBooHomeTrayShow"))
             {
-                if (!first) { if (job != "--start") Open(Address); return 0; }
-                using (var stream = typeof(Program).Assembly.GetManifestResourceStream("booboohome.ico"))
+                if (!first) { if (!quiet) show.Set(); return 0; }
+                using (var stream = Picture("booboohome.ico"))
+                using (var large = Picture("booboohome.ico"))
                 using (icon = new NotifyIcon())
                 using (var timer = new System.Windows.Forms.Timer())
                 {
+                    window = new MainWindow(new Icon(large), Image.FromStream(Picture("logo.png"))) { Unlock = Unlock, Refreshed = Check };
+                    window.Tool = delegate(string action, Action done) { RunTool(action, null, done); };
+                    var handle = window.Handle; // so other threads can reach it before it's first shown
                     icon.Icon = new Icon(stream, SystemInformation.SmallIconSize);
                     icon.Text = Title;
                     icon.ContextMenuStrip = Menu();
-                    icon.DoubleClick += delegate { Open(Address); };
+                    icon.DoubleClick += delegate { ShowWindow(null); };
+                    icon.BalloonTipClicked += delegate { ShowWindow(told == null ? null : "Updates"); };
                     icon.Visible = true;
-                    timer.Interval = 15000;
-                    timer.Tick += delegate { Check(); };
+                    var waiting = ThreadPool.RegisterWaitForSingleObject(show, delegate { window.BeginInvoke((Action)delegate { ShowWindow(null); }); }, null, -1, false);
+                    timer.Interval = 4000;
+                    timer.Tick += delegate { timer.Interval = window.Visible ? 4000 : 15000; Check(); };
                     timer.Start();
                     Check();
+                    if (!quiet) ShowWindow(null);
                     Application.Run();
+                    waiting.Unregister(null);
                     icon.Visible = false;
                 }
             }
             return 0;
         }
 
+        private static Stream Picture(string name) { return typeof(Program).Assembly.GetManifestResourceStream(name); }
+
+        /// <summary>Whether the icon comes up when this person signs in. (The server starts with the computer either way.)</summary>
+        public static bool IconAtSignIn
+        {
+            get { using (var key = Registry.CurrentUser.OpenSubKey(Settings)) return key == null || !"no".Equals(key.GetValue("IconAtSignIn")); }
+            set { using (var key = Registry.CurrentUser.CreateSubKey(Settings)) key.SetValue("IconAtSignIn", value ? "yes" : "no"); }
+        }
+
         private static ContextMenuStrip Menu()
         {
             var menu = new ContextMenuStrip();
-            state = new ToolStripMenuItem("Checking…") { Enabled = false };
+            state = new ToolStripMenuItem("Checking...") { Enabled = false };
             menu.Items.Add(state);
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Open BooBooHome", null, delegate { Open(Address); });
+            menu.Items.Add("Open BooBooHome", null, delegate { Open(Server.Address); });
+            menu.Items.Add("Server window", null, delegate { ShowWindow(null); });
+            menu.Items.Add("Check for updates", null, delegate { ShowWindow("Updates"); });
             menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Turn on phone access", null, delegate { RunTool("phones-on", null); });
-            menu.Items.Add("Turn off phone access", null, delegate { RunTool("phones-off", null); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("I'm locked out", null, delegate { Unlock(); });
-            menu.Items.Add("Restart BooBooHome", null, delegate { RunTool("restart", null); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Hide this icon (BooBooHome keeps running)", null, delegate { Application.Exit(); });
+            menu.Items.Add("Close this icon (BooBooHome keeps running)", null, delegate { window.ReallyClose = true; Application.Exit(); });
+            menu.Items[2].Font = new Font(menu.Font, FontStyle.Regular);
             return menu;
         }
 
-        private static bool Answers()
+        private static void ShowWindow(string page)
         {
-            try
+            if (page != null) window.Go(page);
+            window.Show();
+            if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
+            window.Activate();
+            Check();
+        }
+
+        /// <summary>The first time the window is closed, says where it went.</summary>
+        public static void StillHere()
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(Settings))
             {
-                var request = (HttpWebRequest)WebRequest.Create(Address + "/api/health");
-                request.Timeout = 5000;
-                request.Proxy = null;
-                using (var response = (HttpWebResponse)request.GetResponse()) return response.StatusCode == HttpStatusCode.OK;
+                if (key.GetValue("ToldAboutIcon") != null) return;
+                key.SetValue("ToldAboutIcon", "yes");
             }
-            catch (WebException) { return false; }
+            icon.ShowBalloonTip(8000, "BooBooHome is still running", "Double-click its icon by the clock to open this window again.", ToolTipIcon.None);
         }
 
         private static async void Check()
         {
-            var up = await Task.Run(() => Answers());
-            if (state.IsDisposed) return;
-            state.Text = up ? "BooBooHome is running" : "BooBooHome isn't answering";
+            if (looking) return;
+            looking = true;
+            var info = await Task.Run(() => Server.Look());
+            looking = false;
+            if (window.IsDisposed) return;
+            window.Show(info);
+            state.Text = info == null ? "BooBooHome isn't answering" : info.Updating ? "BooBooHome is updating" : "BooBooHome is running";
             icon.Text = state.Text;
+            if (info == null) return;
+            // Once for each new version, and once after an update has just finished.
+            if (told == null && info.UpdateState == "done" && !info.UpdateReady && info.UpdateAt > DateTime.Now.AddMinutes(-5) && !window.Visible)
+            {
+                told = info.Version;
+                icon.ShowBalloonTip(8000, "BooBooHome has been updated", "This computer now has version " + info.Version + ".", ToolTipIcon.None);
+            }
+            else if (info.UpdateReady && !info.Updating && told != info.Latest)
+            {
+                told = info.Latest;
+                if (!window.Visible) icon.ShowBalloonTip(8000, "BooBooHome " + info.Latest + " is ready", "Click here to update.", ToolTipIcon.None);
+            }
         }
 
-        private static void Open(string url)
+        public static void Open(string url)
         {
-            // Only web addresses, whatever the result file says.
+            // Only web addresses, whatever a result file says.
             if (!url.StartsWith("http://localhost:", StringComparison.Ordinal) && !url.StartsWith("https://", StringComparison.Ordinal)) return;
             try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
             catch (Win32Exception error) { Say("Couldn't open your web browser. Go to " + url + "\r\n\r\n" + error.Message, true); }
         }
 
-        private static void Say(string message, bool problem)
+        public static void Say(string message, bool problem)
         {
             MessageBox.Show(message, Title, MessageBoxButtons.OK, problem ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
@@ -127,11 +172,11 @@ namespace BooBooHome.Tray
                 {
                     if (!char.IsLetterOrDigit(c) && "._@+-".IndexOf(c) < 0) { Say("Usernames only have letters, numbers, dots and dashes.", true); return; }
                 }
-                if (username.Length > 0) RunTool("unlock", username);
+                if (username.Length > 0) RunTool("unlock", username, null);
             }
         }
 
-        private static async void RunToolAsync(string action, string username, string script, string result)
+        private static async void RunToolAsync(string action, string username, string script, string result, Action done)
         {
             try
             {
@@ -150,6 +195,7 @@ namespace BooBooHome.Tray
             finally
             {
                 working = false;
+                if (done != null) done();
                 try { File.Delete(result); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             }
         }
@@ -167,13 +213,13 @@ namespace BooBooHome.Tray
         }
 
         /// <summary>From the menu this carries on in the background; from a shortcut it waits until it's done.</summary>
-        private static void RunTool(string action, string username)
+        private static void RunTool(string action, string username, Action done)
         {
-            if (working) return;
+            if (working) { if (done != null) done(); return; }
             working = true;
             var script = Path.GetFullPath(Path.Combine(Application.StartupPath, "..\\scripts\\tools.ps1"));
             var result = Path.Combine(Path.GetTempPath(), "booboohome-" + Guid.NewGuid().ToString("N") + ".txt");
-            RunToolAsync(action, username, script, result);
+            RunToolAsync(action, username, script, result, done);
             if (icon != null) return;
             while (working) { Application.DoEvents(); Thread.Sleep(50); }
         }

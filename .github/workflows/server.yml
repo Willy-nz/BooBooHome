@@ -66,6 +66,18 @@ jobs:
         run: ./installer/windows/build.ps1
       - name: Install it and use it
         run: ./installer/windows/test-install.ps1
+      # Pictures of the server's window, as Windows draws it, put in the log because artifact storage can be full.
+      - name: Pictures of the window
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        run: |
+          $shots = Join-Path $env:RUNNER_TEMP 'shots'
+          $p = Start-Process dist/windows/stage/tray/BooBooHomeTray.exe -ArgumentList '--pictures', $shots -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'The pictures took too long.' }
+          foreach ($file in Get-ChildItem $shots) {
+            Write-Host "PICTURE $($file.Name)"
+            [Convert]::ToBase64String([IO.File]::ReadAllBytes($file.FullName)) -split '(.{8000})' | Where-Object { $_ } | ForEach-Object { Write-Host "PIC:$_" }
+          }
       # Handed over in the cache, not as an artifact: the account's artifact storage can be full. The next job checks its SHA-256.
       - id: installer
         if: github.event_name == 'push'

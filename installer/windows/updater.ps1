@@ -103,7 +103,7 @@ try {
   } else {
     try {
       Stop-Service BooBooHome -Force -ErrorAction SilentlyContinue
-      & taskkill.exe /IM BooBooHomeTray.exe /F 2>&1 | Out-Null
+      Get-Process BooBooHomeTray -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
       foreach ($part in @('app', 'node', 'service', 'scripts', 'tray')) {
         & robocopy.exe (Join-Path $Previous $part) (Join-Path $InstallDir $part) /MIR /R:5 /W:2 /NFL /NDL /NJH /NJS | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "couldn't copy back $part" }

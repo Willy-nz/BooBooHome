@@ -27,6 +27,14 @@ function qrPicture(value) {
   qr.make();
   return `data:image/svg+xml;base64,${Buffer.from(qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true })).toString("base64")}`;
 }
+/** The same picture as rows of 1s and 0s, for the server's window to draw. */
+function qrRows(value) {
+  const qr = qrcode(0, "M");
+  qr.addData(value);
+  qr.make();
+  const n = qr.getModuleCount();
+  return Array.from({ length: n }, (_, y) => Array.from({ length: n }, (__, x) => (qr.isDark(y, x) ? "1" : "0")).join(""));
+}
 /** This computer's addresses on the home network. */
 function homeAddresses() {
   const found = [];
@@ -44,6 +52,7 @@ function homeAddresses() {
  */
 function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null }) {
   const auth = makeAuth(store);
+  const startedAt = Date.now();
   const live = new Set();
   const tell = (what) => {
     for (const client of live) client.response.write(`event: changed\ndata: ${what}\n\n`);
@@ -267,6 +276,24 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       return updates.view();
     }],
 
+    /* The window on the server itself (installer/windows/tray). No sign-in, so only what's fine for anyone sitting there to see. */
+    "GET /api/window": ["window", async () => {
+      const address = readPublicAddress();
+      const seen = store.get("select count(*) as n, max(last_seen) as at from screens");
+      const t = calendar.tohyee.status();
+      return {
+        version, startedAt, setupNeeded: !auth.hasUsers(), publicAddress: address, qr: address ? qrRows(address) : null,
+        screenAddresses: homeAddresses().map((a) => `http://${a}:${screenPort}`), screens: seen.n, screenSeenAt: seen.at || 0,
+        lastBackup: store.lastBackup(), tohyeeLinked: t.linked, tohyeeProblem: t.problem || null, update: await updates.view(),
+      };
+    }],
+    "POST /api/window/update": ["window", async () => {
+      await updates.start();
+      return updates.view();
+    }],
+    "POST /api/window/check": ["window", () => updates.view({ again: true })],
+    "POST /api/window/backup": ["window", () => ({ file: store.backUp() })],
+
     "GET /api/server": ["admin", () => ({ version, publicAddress: readPublicAddress(), lastBackup: store.lastBackup(), dataDir: store.dataDir })],
   };
   function inviteAnswer(c, token) {
@@ -348,6 +375,12 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         };
         const allow = (who) => {
           if (who === "anyone") return;
+          if (who === "window") {
+            // Tailscale always says who it's passing on, so anything it brings in is refused here, whatever name it asks for.
+            const passedOn = Object.keys(request.headers).some((k) => k.startsWith("x-forwarded-") || k.startsWith("tailscale-"));
+            if (door !== "main" || !atServer || passedOn || request.headers["x-booboohome-window"] !== "1") throw new Problem(404, "BooBooHome doesn't have that.");
+            return;
+          }
           if (!user && !(who === "family" && screen)) throw new Problem(401, "Sign in to BooBooHome first.", "signed_out");
           if (who === "admin" && user.role !== "admin") throw new Problem(403, "Only a parent login set as admin can change this.");
         };
