@@ -1,12 +1,24 @@
 # BooBooHome development
 
-Home Assistant is the application. Implement our features through its supported integrations, packages, dashboards, cards and themes.
+The owner chose (27 Dec 2026) our own program in front, with Home Assistant behind it. `server/` is the application: logins, the kitchen screen, phones, calendar, photos, and later meals, lists and goals. Home Assistant runs devices (heaters, cameras, Sonos) and is not connected yet. Read `docs/ARCHITECTURE.md` before changing this.
+
+## The server (`server/`, `installer/windows/`)
+
+- Run `npm test` in `server/`. The Windows installer can only be built and tested on GitHub (`.github/workflows/server.yml`).
+- Nobody signs in on the home-network port. People sign in at the server, or over https through Tailscale, always with two-step.
+- Never edit a released database migration; add another. Never show made-up data: something not connected says so, or isn't there.
+- Say things in plain words, short. The look is calm: white cards, one accent colour, pale tints, no big coloured blocks.
+- `public/` must run in an old photo frame's browser (ES2017, no flex `gap`).
+
+## Home Assistant
+
+Implement device features through its supported integrations, packages, dashboards, cards and themes.
 
 - Keep `upstream/home-assistant` unmodified. It is a source reference; the runtime is the matching official image.
 - Keep `compose.yaml`, `upstream.json` and the submodule commit in agreement. Follow `UPSTREAM.md` for upgrades and rollback.
-- Do not turn the archived kitchen app back into the primary application.
+- `archive/kitchen-screen` is for reference only. `server/` replaces it.
 - Preserve existing user configuration and data. Never commit secrets, `.storage`, photos, recordings or backups.
-- Tohyee authentication reuse is planned, not implemented. Keep existing authentication in place until the bridge is designed and verified. Do not use shared house codes as a replacement for the requested identity/MFA model.
+- BooBooHome has its own logins, made the way Tohyee's are (password, authenticator app, backup codes). Do not use shared house codes, or accept user headers from another program, in place of them.
 - Read `docs/ARCHITECTURE.md` before changing the architecture.
 - For wrapper changes, run `python3 -m unittest discover -s tests -v` and `python3 scripts/check.py`. Run Compose validation and Home Assistant's configuration/startup checks when Docker is available. State any test limits.
 - If an explicitly authorised task requires editing upstream source, read its own instructions and run its required development checks; do not silently change the runtime to a fork.

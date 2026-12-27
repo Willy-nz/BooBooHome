@@ -1,0 +1,64 @@
+"use strict";
+/* Used by installer/windows/test-install.ps1 against the installed BooBooHome: first <link> <state>, again <state>, reset <link> <state>. */
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { totpCode, nowStep } = require("../src/auth");
+const { today, addDays } = require("../src/util");
+const MAIN = "http://localhost:8099";
+const HOME = "http://127.0.0.1:8098";
+function browser(base) {
+  let cookie = "";
+  return async (method, where, body) => {
+    const r = await fetch(base + where, { method, headers: { cookie, ...(method === "GET" ? {} : { origin: base }), ...(body ? { "content-type": "application/json" } : {}) }, body: body && JSON.stringify(body) });
+    const set = r.headers.get("set-cookie");
+    if (set) cookie = set.split(";")[0];
+    const data = await r.json();
+    if (!r.ok) throw new Error(`${method} ${where}: ${r.status} ${data.error}`);
+    return data;
+  };
+}
+async function join(link, password) {
+  const b = browser(MAIN);
+  const token = link.split("#join=")[1];
+  const look = await b("POST", "/api/join/look", { token });
+  const { backupCodes } = await b("POST", "/api/join", { token, name: "Tester", username: "tester", password, code: totpCode(look.secret, nowStep()) });
+  return { b, backupCodes };
+}
+(async () => {
+  const [, , what, a, z] = process.argv;
+  if (what === "first") {
+    const password = "a long enough password";
+    const { b, backupCodes } = await join(a, password);
+    await b("POST", "/api/people", { name: "Kobe", kind: "pet", colour: 3 });
+    const screen = browser(HOME);
+    const p = await screen("POST", "/api/pair/start", {});
+    await b("POST", "/api/screens", { code: p.code, name: "Kitchen" });
+    assert.ok((await screen("POST", "/api/pair/check", { secret: p.secret })).linked);
+    await screen("POST", "/api/events", { title: "Vet", date: addDays(today(), 1), requestKey: "live-check-000000001" });
+    try {
+      const { places } = await b("GET", "/api/places?name=Dunedin");
+      const nz = places.find((x) => /New Zealand/.test(x.area));
+      const { weather } = await b("POST", "/api/place", nz);
+      console.log(`Real weather for ${nz.name}, ${nz.area}: ${JSON.stringify(weather && { now: weather.now, tomorrow: weather.packTomorrow })}`);
+      if (!weather) console.log("::warning::The real weather service gave nothing this time.");
+    } catch (error) {
+      console.log(`::warning::The real weather service couldn't be checked: ${error.message}`);
+    }
+    fs.writeFileSync(z, JSON.stringify({ password, backupCodes }));
+  } else if (what === "again") {
+    const saved = JSON.parse(fs.readFileSync(a, "utf8"));
+    const b = browser(MAIN);
+    await b("POST", "/api/sign-in", { username: "tester", password: saved.password, code: saved.backupCodes.pop() });
+    assert.equal((await b("GET", "/api/state")).people[0].name, "Kobe");
+    assert.equal((await b("GET", `/api/events?from=${today()}&to=${addDays(today(), 3)}`)).events[0].title, "Vet");
+    fs.writeFileSync(a, JSON.stringify(saved));
+  } else if (what === "reset") {
+    const password = "a different long password";
+    const { backupCodes } = await join(a, password);
+    fs.writeFileSync(z, JSON.stringify({ password, backupCodes }));
+  } else throw new Error("first, again or reset");
+  console.log(`${what}: ok`);
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,0 +1,115 @@
+name: BooBooHome server
+
+# Tests the server, builds BooBooHomeSetup-<version>.exe and installs it on a throwaway Windows machine.
+# On main, when server/package.json has a version with no release yet, that tested installer becomes the release.
+# Only the last job can write to the repository, and it runs none of its code.
+
+on:
+  push:
+    branches: [main]
+    paths: ["server/**", "installer/**", ".github/workflows/server.yml"]
+  pull_request:
+    paths: ["server/**", "installer/**", ".github/workflows/server.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - run: npm test
+        working-directory: server
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - id: version
+        run: |
+          "version=$((Get-Content server/package.json -Raw | ConvertFrom-Json).version)" >> $env:GITHUB_OUTPUT
+      - name: Test on Windows
+        working-directory: server
+        run: |
+          npm ci --ignore-scripts
+          npm test
+      - name: Build the installer
+        run: ./installer/windows/build.ps1
+      - name: Install it and use it
+        run: ./installer/windows/test-install.ps1
+      - name: Keep the logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: install-logs
+          if-no-files-found: ignore
+          path: |
+            dist/windows/install-*.log
+            dist/windows/logs
+      - name: Keep the installer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BooBooHomeSetup
+          if-no-files-found: error
+          path: |
+            dist/windows/BooBooHomeSetup-*.exe
+            dist/windows/BooBooHomeSetup-*.exe.sha256
+
+  release:
+    needs: [test, windows]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: BooBooHomeSetup
+          path: files
+      - name: Release it, if this version hasn't been
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          if gh release view "v$VERSION" >/dev/null 2>&1; then
+            echo "v$VERSION is already out. Change the version in server/package.json to release again."
+            exit 0
+          fi
+          cat > notes.md <<'NOTES'
+          Download **BooBooHomeSetup** below and run it on the server.
+
+          Windows may say it doesn't know the publisher, because the installer isn't signed: choose **More info**, then **Run anyway**.
+
+          The steps are in [docs/KITCHEN-SERVER.md](https://github.com/Willy-nz/BooBooHome/blob/main/docs/KITCHEN-SERVER.md).
+          NOTES
+          gh release create "v$VERSION" files/* --target "$GITHUB_SHA" --title "BooBooHome $VERSION" --notes-file notes.md
