@@ -11,7 +11,7 @@ The program that runs on the Windows server and shows the family's calendar, pho
 5. **The kitchen screen:** in BooBooHome, More, then Kitchen screen. Open the address it shows in the screen's web browser, and type the code from the screen into your phone.
 6. **Tohyee's calendar:** in Tohyee, Shared calendar, then Screens, make a "Look and change" key. In BooBooHome, More, then Tohyee calendar, paste it in.
 
-**To update:** press **Update now**, either in the server's window (Updates) or on your phone under More, then About the server (admin logins only). It backs up first, is away for a minute or two, and puts the old version back if the new one doesn't start. Running a newer installer over the top works too. (Version 0.2.0 has no button: run the installer once to get past it.)
+**To update:** press **Update now**, either in the server's window (Updates) on the kitchen screen's Home page when there's a new version, or on your phone under More, then About the server (admin logins only). It backs up first, is away for a minute or two, and puts the old version back if the new one doesn't start. Running a newer installer over the top works too. (Version 0.2.0 has no button: run the installer once to get past it.)
 
 ## The window on the server
 

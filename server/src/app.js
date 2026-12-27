@@ -94,13 +94,13 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }
   };
 
-  /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen). ---- */
+  /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen), "update" (an admin or a linked screen). ---- */
   const routes = {
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
       if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: updates.ready() };
       return base;
     }],
 
@@ -292,8 +292,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
 
     /* Updates */
-    "GET /api/update": ["admin", (c) => updates.view({ again: c.query.get("again") === "1" })],
-    "POST /api/update": ["admin", async () => {
+    "GET /api/update": ["update", (c) => updates.view({ again: c.query.get("again") === "1" })],
+    "POST /api/update": ["update", async () => {
       await updates.start();
       return updates.view();
     }],
@@ -403,8 +403,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
             if (door !== "main" || !atServer || passedOn || request.headers["x-booboohome-window"] !== "1") throw new Problem(404, "BooBooHome doesn't have that.");
             return;
           }
-          if (!user && !(who === "family" && screen)) throw new Problem(401, "Sign in to BooBooHome first.", "signed_out");
-          if (who === "admin" && user.role !== "admin") throw new Problem(403, "Only a parent login set as admin can change this.");
+          if (!user && !((who === "family" || who === "update") && screen)) throw new Problem(401, "Sign in to BooBooHome first.", "signed_out");
+          if ((who === "admin" || who === "update") && user && user.role !== "admin") throw new Problem(403, "Only a parent login set as admin can change this.");
         };
 
         if (url.pathname === "/api/live" && request.method === "GET") {

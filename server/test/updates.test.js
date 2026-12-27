@@ -38,14 +38,18 @@ test("the button only leaves a note for the updater, and only when there is some
   assert.equal((await next.view()).progress.state, "failed");
 });
 
-test("only admins can update, never a member or the kitchen screen", async (t) => {
+test("admins and the linked kitchen screen can update, never a member or an unlinked screen", async (t) => {
   const s = await start(t);
   const { b } = await s.parent();
   const { b: screen } = await s.linkScreen(b);
   const member = s.browser();
   await s.join(member, (await b.post("/api/logins/invite", { name: "Sam", role: "member" })).data.link.split("#join=")[1], "sam");
   assert.equal((await b.get("/api/update")).status, 200);
-  for (const who of [member, screen, s.browser()]) for (const m of ["GET", "POST"]) assert.ok([401, 403].includes((await who.call(m, "/api/update", m === "POST" ? {} : null)).status));
+  assert.equal((await screen.get("/api/update")).status, 200);
+  assert.equal((await screen.get("/api/state")).data.updateReady, false);
+  assert.equal((await screen.post("/api/update")).status, 400); // allowed to ask; this one isn't an installed server
+  assert.equal((await screen.get("/api/server")).status, 401);
+  for (const who of [member, s.browser(), s.browser("home")]) for (const m of ["GET", "POST"]) assert.ok([401, 403].includes((await who.call(m, "/api/update", m === "POST" ? {} : null)).status));
 });
 
 test("the server's own window needs no sign-in, but nothing from outside can use it", async (t) => {

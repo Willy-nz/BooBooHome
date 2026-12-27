@@ -701,6 +701,11 @@
       h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, button("btn2", "Colours", themeSheet), button("btn", "+ Add", function () { eventSheet(null, { date: S.page === "week" && S.start > today() ? S.start : today() }); })),
       tohyeeWarning(), body, strip, knav()));
   }
+  /** On the home page only when there's a new version. It only ever installs the latest release. */
+  function updateStrip() {
+    if (!S.state.updateReady) return null;
+    return h("section", { class: "card row mstrip" }, h("div", { class: "grow" }, h("p", {}, h("b", {}, "New version ready")), h("p", { class: "q small" }, "Takes a couple of minutes, and keeps everything.")), button("btn", "See the update", function () { sheet("Update BooBooHome", updateCard()); }));
+  }
   function weekWord(start) { return start === today() ? "The next 7 days" : "From " + sayDate(start); }
   async function turn(days) {
     S.start = days ? addDays(S.start, days) : today();
@@ -758,7 +763,7 @@
             return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
               eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), jobsLine(jobsOn(S.near, d)));
           }))),
-        h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, musicStrip());
+        h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, [updateStrip(), musicStrip()]);
     },
     week: function () {
       const people = S.state.people;
