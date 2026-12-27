@@ -6,6 +6,8 @@ The owner chose (27 Dec 2026) our own program in front, with Home Assistant behi
 
 - Run `npm test` in `server/`. The Windows installer can only be built and tested on GitHub (`.github/workflows/server.yml`).
 - Nobody signs in on the home-network port. People sign in at the server, or over https through Tailscale, always with two-step.
+- This repository is public. Use made-up names in tests, and never commit anything about the family. Merge by pushing a tested branch to `main`, not with GitHub's merge button: that puts the account's email on the change.
+- The update button (`src/updates.js`, `installer/windows/updater.ps1`): the server only leaves a note; the updater decides what to fetch and never takes an address or version from the server. Keep it that way, and keep old installs able to update (`BooBooHomeSetup-<version>.exe` and its `.sha256` on each release).
 - Never edit a released database migration; add another. Never show made-up data: something not connected says so, or isn't there.
 - Say things in plain words, short. The look is calm: white cards, one accent colour, pale tints, no big coloured blocks.
 - `public/` must run in an old photo frame's browser (ES2017, no flex `gap`).

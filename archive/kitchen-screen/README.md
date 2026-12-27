@@ -1,6 +1,6 @@
 # Previous standalone kitchen screen
 
-This is Claude's Node.js kitchen app from commit `f7abb7f75a3b06349f2f4c6180f0026a576af16b`, preserved unchanged under `app/`.
+This is Claude's Node.js kitchen app from commit `089f4ab1ed698b43e177f8d1058ae975c1169181`, preserved unchanged under `app/`.
 
 It is not part of BooBooHome's default runtime. Home Assistant is now the application. Useful ideas/code can be adapted into Home Assistant integrations and dashboards.
 

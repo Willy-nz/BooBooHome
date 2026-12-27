@@ -4,23 +4,24 @@ The program that runs on the Windows server and shows the family's calendar, pho
 
 ## Install it
 
-1. Download `BooBooHomeSetup-<version>.exe` from [Releases](https://github.com/Willy-nz/BooBooHome/releases/latest) on the server and run it. This repository is private, so sign in to GitHub first. Windows may say it doesn't know the publisher (the installer isn't signed): choose **More info**, then **Run anyway**.
+1. Download `BooBooHomeSetup-<version>.exe` from [Releases](https://github.com/Willy-nz/BooBooHome/releases/latest) on the server and run it. Windows may say it doesn't know the publisher (the installer isn't signed): choose **More info**, then **Run anyway**.
 2. Keep "Make your login now" ticked. It asks for a name, username and password, then links your authenticator app. Save the ten backup codes.
 3. **Phones:** right-click the BooBooHome icon by the clock and choose **Turn on phone access**. It uses the Tailscale that's already on the server and shows your address, such as `https://home-pc.tail1234.ts.net:8443`. Phones don't need Tailscale. Open the address on your phone, sign in, and add it to the home screen.
 4. **Someone else's phone:** in BooBooHome, More, then Logins, then make their link.
 5. **The kitchen screen:** in BooBooHome, More, then Kitchen screen. Open the address it shows in the screen's web browser, and type the code from the screen into your phone.
 6. **Tohyee's calendar:** in Tohyee, Shared calendar, then Screens, make a "Look and change" key. In BooBooHome, More, then Tohyee calendar, paste it in.
 
-To update, run a newer installer over the top. Everything is kept.
+**To update:** in BooBooHome, More, then About the server, then **Update now**. Admin logins only. It backs up first, is away for a minute or two, and puts the old version back if the new one doesn't start. Running a newer installer over the top works too. (Version 0.2.0 has no button: run the installer once to get past it.)
 
 ## Good to know
 
 - **Two addresses.** Port 8099 answers only on the server itself; Tailscale passes phones to it over https, on its own port 8443, so Tohyee's address (443) is untouched. Port 8098 is for the kitchen screen: home network only, plain http, and nobody can sign in through it. If turning Tohyee's phone access off ever resets all of Tailscale's addresses, turn BooBooHome's back on from its icon.
 - **What the screen can do.** Anyone standing at it can see and change the calendar and see the photos. It can't reach logins or settings. Unlink it under More, then Kitchen screen.
 - **Give the server a fixed address** in the router (a DHCP reservation), or the screen loses it when the address changes.
+- **Updates come from this repository's releases.** The server checks each download is complete and matches the release, but it trusts whatever is released here. So anyone who got into the GitHub account could send it a bad update: keep two-step sign-in on for that account.
 - **Locked out?** Backup codes work in place of the 6-digit code. Or, at the server, right-click the icon and choose **I'm locked out**.
 - **Data** is in `%ProgramData%\BooBooHome\data`, which only administrators and the service can open. The database is copied to `data\backups` every day and kept for 14 days. That copy is on the same disk and leaves out photos, so keep the originals, and copy the whole `data` folder somewhere else now and then. `secret.key` is part of it: without it the saved Tohyee key and the authenticator links can't be read.
-- **What leaves the house:** the town's position goes to Open-Meteo for the weather (rounded to about a kilometre), and nothing else does. Phone traffic goes through Tailscale, encrypted to the server.
+- **What leaves the house:** the town's position goes to Open-Meteo for the weather (rounded to about a kilometre), and the server asks GitHub every six hours whether there's a new version. Nothing else does. Phone traffic goes through Tailscale, encrypted to the server.
 
 ## Not checked yet
 
