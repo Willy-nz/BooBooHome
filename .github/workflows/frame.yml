@@ -1,0 +1,95 @@
+name: Photo frame app
+
+# Builds the Android app in frame/, tries it on pretend frames, and on main releases a new frame/version.txt as frame-v<version>.
+
+on:
+  push:
+    branches: [main]
+    paths: ["frame/**", ".github/workflows/frame.yml"]
+  pull_request:
+    paths: ["frame/**", ".github/workflows/frame.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frame-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  try:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      sha256: ${{ steps.build.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts --omit=dev
+        working-directory: server
+      - id: build
+        name: Build
+        run: |
+          ./frame/build.sh
+          version=$(tr -d '[:space:]' < frame/version.txt)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "frame/out/BooBooHomeFrame-$version.apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Let the emulator run fast
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android 6, like the frame
+        uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13 # v2.9.0
+        with:
+          api-level: 23
+          arch: x86
+          ram-size: 1536M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -skin 1920x1080
+          script: ./frame/test/emulator.sh
+      # The Android 6 emulator's browser is from 2015, far older than the frame's (107), so the page itself is tried on a newer one.
+      - name: Newer Android, with the real page
+        uses: ReactiveCircus/android-emulator-runner@e93c997dcab69054e999e3924af3d21c4a736e13 # v2.9.0
+        with:
+          api-level: 30
+          arch: x86
+          ram-size: 2048M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot -skin 1920x1080
+          script: ./frame/test/emulator.sh page
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: frame/out/BooBooHomeFrame-${{ steps.build.outputs.version }}.apk
+          key: frame-${{ github.run_id }}
+
+  release:
+    needs: try
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: frame/out/BooBooHomeFrame-${{ needs.try.outputs.version }}.apk
+          key: frame-${{ github.run_id }}
+          fail-on-cache-miss: true
+      - name: Release it, if this version hasn't been
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.try.outputs.version }}
+          SHA256: ${{ needs.try.outputs.sha256 }}
+        run: |
+          apk="frame/out/BooBooHomeFrame-$VERSION.apk"
+          echo "$SHA256  $apk" | sha256sum --check --strict
+          if gh release view "frame-v$VERSION" >/dev/null 2>&1; then echo "Already out."; exit 0; fi
+          # Never "latest": the server's update button follows the latest release.
+          gh release create "frame-v$VERSION" "$apk" --latest=false --target "$GITHUB_SHA" --title "Photo frame app $VERSION" --notes "The BooBooHome app for the photo frame. How to put it on: https://github.com/$GH_REPO/blob/main/frame/README.md"

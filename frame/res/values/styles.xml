@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Frame" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@color/page</item>
+        <item name="android:colorAccent">#5A4AA6</item>
+    </style>
+    <color name="page">#F5F3FD</color>
+</resources>
