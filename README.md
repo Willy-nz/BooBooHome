@@ -1,8 +1,12 @@
 # BooBooHome
 
-Home Assistant is the application. BooBooHome adds configuration, themes, dashboards and integrations around the official release so that upstream updates remain practical.
+A family's kitchen screen and phone app, run on their own Windows server: calendar (shared with Tohyee), photos, weather and what to pack.
 
-## Start
+**To install it, see [docs/KITCHEN-SERVER.md](docs/KITCHEN-SERVER.md).**
+
+Home Assistant will run the devices (heaters, cameras, Sonos) behind it. It isn't connected yet, and BooBooHome doesn't need it. The rest of this page is about Home Assistant.
+
+## Start Home Assistant
 
 Requires Docker with Linux containers, Docker Compose v2, and Python 3.10+ for the one-time configuration setup. On Windows, use Docker Desktop with its Linux/WSL2 backend, or run Home Assistant in a Linux VM. This repository has not been installed on the home server.
 
@@ -24,6 +28,8 @@ The port initially listens only on the server itself. See [deployment](docs/DEPL
 
 | Location | Purpose |
 | --- | --- |
+| `server/` | BooBooHome itself: the server, kitchen screen and phone pages |
+| `installer/windows/` | Its Windows service, tray icon and installer |
 | `compose.yaml` | Runs the official Home Assistant release, currently 2026.12.3 |
 | `upstream/home-assistant` | Pinned upstream source, as a Git submodule; not a modified fork |
 | `customizations/` | Our packages, themes, dashboard definitions and static UI assets |
@@ -40,7 +46,7 @@ Follow [UPSTREAM.md](UPSTREAM.md) to update the official release and matching so
 
 The normal Home Assistant Overview remains editable in the UI. Repository-managed themes are available under the profile's theme selector. Add integrations and automations using Home Assistant, and put code we maintain in the extension folders.
 
-See [architecture and remaining work](docs/ARCHITECTURE.md) before adding Tohyee login, photos or cameras. **Tohyee shared login, separate personal/business photo permissions, and Eufy integrations are not implemented yet.** The archived house-code app is not the authentication foundation.
+See [architecture and remaining work](docs/ARCHITECTURE.md) before adding Tohyee login, photos or cameras. **Separate personal/business photo permissions and Eufy integrations are not implemented yet.** The archived house-code app is not the authentication foundation.
 
 ## Checks
 

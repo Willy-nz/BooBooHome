@@ -1,6 +1,19 @@
 # Architecture and scope
 
-## Decision
+## Decision (27 December 2026)
+
+BooBooHome's own server (`server/`) is the application people see and sign in to. Home Assistant is the device engine behind it. The owner chose this over building everything inside Home Assistant, because they want the design they mocked up, their own logins like Tohyee's, and a Windows program; Home Assistant can't run directly on Windows.
+
+- **Logins are BooBooHome's own**, made the way Tohyee's are (scrypt, authenticator app, backup codes, one-time links). This replaces the earlier plan to reuse Tohyee's logins. Being a Tohyee user gives no access here, and the other way round.
+- **Two listeners.** People: 127.0.0.1:8099, reached from outside only through Tailscale Funnel on port 8443, beside Tohyee's 443. The kitchen screen: port 8098 on the home network, by a per-screen key that a parent approves with a code; nobody can sign in through it.
+- **Tohyee** is reached with a revocable screen key over `/api/screens/v1` (calendar and counts). Who an event is for is kept in BooBooHome, because Tohyee has no field for it. If Tohyee is away the last known calendar shows, marked with its time.
+- **Home Assistant**, when connected, is called by the server with its own access token. Browsers never get that token.
+
+Not built yet: Home Assistant connection, music, cameras, meals, lists, goals, profiles' details.
+
+Where the rest of this page describes the application or its logins, this decision comes first; it still applies to the Home Assistant part.
+
+## Home Assistant part
 
 Use Home Assistant itself as BooBooHome's application and automation engine. Keep its core and frontend unmodified. Maintain our extensions separately so that a normal official release update does not overwrite our work.
 
@@ -18,13 +31,9 @@ The existing `home-assistant-base` branch retains Claude's source snapshot. `arc
 - **Our device/service integrations:** `custom_components/<domain>`, using documented Home Assistant APIs. Integrations in this directory are managed through Git, not an in-app package installer.
 - **Photo library:** still to be designed. Preserve originals, support phone uploads, and implement personal/business access boundaries. Albums alone are not permissions.
 
-## Tohyee identity and calendar
+## Logins
 
-Reusing Tohyee ERP's identity and two-factor system remains the target. It is not implemented by this change. Keep Home Assistant's own authentication enabled until a reviewed integration genuinely validates identity, MFA completion, session revocation and user access.
-
-Tohyee is TypeScript/Next.js and Home Assistant is Python. Determine a supported integration boundary before adding shared login. Do not duplicate password/TOTP databases, accept an unsigned user header, or treat a shared cookie name as authentication. Being an ERP user must not automatically grant household access.
-
-The old kitchen app's house code and one-year cookie are not a substitute for this work. Its calendar proxy and screens API may be useful references, but should be integrated through Home Assistant's calendar/dashboard model rather than replacing Home Assistant with another application.
+Superseded by the decision above: people sign in to BooBooHome's server, not to Home Assistant. Keep Home Assistant's own login on, for whoever looks after it.
 
 ## Remote access
 
@@ -36,6 +45,6 @@ No tunnel is started here. Plan a separate public route alongside the live ERP b
 
 Implemented here: official runtime configuration, pinned upstream source reference, safe first-run configuration seeding, extension folders, theme, tests and update/rollback instructions.
 
-Not implemented: Tohyee SSO/MFA bridge, Eufy setup, photo storage/upload integrations, personal/business photo permissions, or migration of the standalone kitchen app's features.
+Not implemented: Eufy setup, personal/business photo permissions, and connecting Home Assistant to BooBooHome's server.
 
 No change in this repository deploys to or changes the live Tohyee server.
