@@ -1,0 +1,433 @@
+"use strict";
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const os = require("node:os");
+const path = require("node:path");
+const qrcode = require("qrcode-generator");
+const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter } = require("./util");
+const { makeAuth } = require("./auth");
+const { makeCalendar } = require("./calendar");
+const { makeWeather } = require("./weather");
+const { makePhotos } = require("./photos");
+
+const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
+const HEADERS = {
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin",
+  "permissions-policy": "camera=(), microphone=(), geolocation=()",
+};
+
+function qrPicture(value) {
+  const qr = qrcode(0, "M");
+  qr.addData(value);
+  qr.make();
+  return `data:image/svg+xml;base64,${Buffer.from(qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true })).toString("base64")}`;
+}
+/** This computer's addresses on the home network. */
+function homeAddresses() {
+  const found = [];
+  for (const [name, list] of Object.entries(os.networkInterfaces())) {
+    if (/vethernet|virtual|docker|wsl|tailscale|loopback/i.test(name)) continue;
+    for (const a of list) if (a.family === "IPv4" && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(a.address)) found.push(a.address);
+  }
+  return found;
+}
+
+/**
+ * BooBooHome's two doors:
+ *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
+ *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
+ */
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098 }) {
+  const auth = makeAuth(store);
+  const live = new Set();
+  const tell = (what) => {
+    for (const client of live) client.response.write(`event: changed\ndata: ${what}\n\n`);
+  };
+  const dropClients = (test) => {
+    for (const client of live) if (test(client)) client.response.end();
+  };
+  const calendar = makeCalendar(store, { fetch, onChange: () => tell("events") });
+  const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
+  const photos = makePhotos(store);
+
+  const pairing = new Map(); // secret hash -> { code, until, token }
+  const pairLimit = new Limiter(20, 10 * 60000);
+  const codeLimit = new Limiter(20, 10 * 60000);
+
+  const publicDir = path.join(__dirname, "..", "public");
+  const files = new Map();
+  (function load(dir, base) {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) load(path.join(dir, entry.name), `${base}${entry.name}/`);
+      else {
+        const body = fs.readFileSync(path.join(dir, entry.name));
+        files.set(`${base}${entry.name}`, { body, type: TYPES[path.extname(entry.name)] || "application/octet-stream", etag: `"${sha256(body).slice(0, 20)}"` });
+      }
+    }
+  })(publicDir, "/");
+
+  const people = () => store.all("select id, name, kind, colour from people order by sort, id");
+  const household = () => ({ colourBy: store.setting("colour_by", "person"), place: (store.setting("place") || {}).name || null });
+  const readPublicAddress = () => {
+    try {
+      const url = new URL(fs.readFileSync(path.join(store.dataDir, "public-url.txt"), "utf8").trim());
+      return url.protocol === "https:" ? url.origin : null;
+    } catch {
+      return null;
+    }
+  };
+
+  /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen). ---- */
+  const routes = {
+    "GET /api/health": ["anyone", () => ({ ok: true, version })],
+    "GET /api/state": ["anyone", (c) => {
+      const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status() };
+      return base;
+    }],
+
+    /* Logins */
+    "POST /api/join/look": ["anyone", (c) => {
+      needMain(c);
+      auth.limitAddress(c.address);
+      const invite = auth.lookAtInvite(c.body.token);
+      return { ...invite, qr: qrPicture(invite.uri) };
+    }],
+    "POST /api/join": ["anyone", async (c) => {
+      needMain(c);
+      auth.limitAddress(c.address);
+      const made = await auth.useInvite(c.body, c.device);
+      fs.rmSync(path.join(store.dataDir, "setup-link.txt"), { force: true });
+      dropClients((client) => client.userId === made.userId);
+      c.setCookie(made.session);
+      return { backupCodes: made.backupCodes };
+    }],
+    "POST /api/sign-in": ["anyone", async (c) => {
+      needMain(c);
+      auth.limitAddress(c.address);
+      c.setCookie(await auth.signIn(c.body, c.device));
+      return { ok: true };
+    }],
+    "POST /api/sign-out": ["signed", (c) => {
+      auth.signOut(c.token);
+      dropClients((client) => client.key === c.key);
+      c.clearCookie();
+      return { ok: true };
+    }],
+    "POST /api/me": ["signed", (c) => {
+      if (c.body.theme !== undefined) store.run("update users set theme = ? where id = ?", oneOf(c.body.theme, "Colour", THEMES), c.user.id);
+      return { ok: true };
+    }],
+    "POST /api/me/password": ["signed", async (c) => {
+      auth.limitAddress(c.address);
+      await auth.changePassword(c.user, c.body);
+      dropClients((client) => client.userId === c.user.id && client.key !== c.key);
+      return { ok: true };
+    }],
+    "GET /api/logins": ["admin", () => ({ users: store.all("select id, username, name, role from users order by id"), publicAddress: readPublicAddress() })],
+    "POST /api/logins/invite": ["admin", (c) => {
+      const name = text(c.body.name, "Their name", { max: 40 });
+      const token = auth.makeInvite({ kind: "invite", role: oneOf(c.body.role, "What they can do", ["admin", "member"]), name, hours: 72 });
+      return inviteAnswer(c, token);
+    }],
+    "POST /api/logins/:id/reset": ["admin", (c) => {
+      const user = store.get("select * from users where id = ?", c.params.id);
+      if (!user) throw new Problem(404, "That login has been removed.");
+      return inviteAnswer(c, auth.makeInvite({ kind: "reset", role: user.role, name: user.name, userId: user.id, hours: 24 }));
+    }],
+    "DELETE /api/logins/:id": ["admin", (c) => {
+      if (Number(c.params.id) === c.user.id) throw new Problem(400, "You can't remove your own login.");
+      if (!store.run("delete from users where id = ?", c.params.id).changes) throw new Problem(404, "That login has already been removed.");
+      dropClients((client) => client.userId === Number(c.params.id));
+      return { ok: true };
+    }],
+
+    /* The kitchen screen */
+    "POST /api/pair/start": ["anyone", (c) => {
+      for (const [k, p] of pairing) if (p.until < Date.now()) pairing.delete(k);
+      if (!pairLimit.take(c.address) || pairing.size >= 50) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
+      const secret = newToken();
+      const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+      const code = Array.from({ length: 6 }, () => chars[crypto.randomInt(chars.length)]).join("");
+      pairing.set(sha256(secret), { code, until: Date.now() + 10 * 60000 });
+      return { secret, code };
+    }],
+    "POST /api/pair/check": ["anyone", (c) => {
+      const key = sha256(String(c.body.secret || ""));
+      const p = pairing.get(key);
+      if (!p || p.until < Date.now()) return { gone: true };
+      if (!p.token) return { waiting: true };
+      pairing.delete(key);
+      c.setCookie(p.token);
+      return { linked: true };
+    }],
+    "GET /api/screens": ["admin", () => ({ screens: store.all("select id, name, theme, last_seen as lastSeen from screens order by id"), addresses: homeAddresses().map((a) => `http://${a}:${screenPort}`) })],
+    "POST /api/screens": ["admin", (c) => {
+      if (!codeLimit.take(`user-${c.user.id}`)) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
+      const name = text(c.body.name, "The screen's name", { max: 40 });
+      const code = String(c.body.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const p = [...pairing.values()].find((x) => x.code === code && !x.token && x.until > Date.now());
+      if (!p) throw new Problem(400, "That code didn't match. Check the letters on the screen and try again.");
+      p.token = newToken();
+      store.run("insert into screens (name, token_hash, created_at, last_seen) values (?,?,?,?)", name, sha256(p.token), wallClock(), Date.now());
+      return { ok: true };
+    }],
+    "DELETE /api/screens/:id": ["admin", (c) => {
+      store.run("delete from screens where id = ?", c.params.id);
+      dropClients((client) => client.screenId === Number(c.params.id));
+      return { ok: true };
+    }],
+    "POST /api/screen/theme": ["family", (c) => {
+      if (!c.screen) throw new Problem(400, "Change your own colours under More.");
+      store.run("update screens set theme = ? where id = ?", oneOf(c.body.theme, "Colour", THEMES), c.screen.id);
+      return { ok: true };
+    }],
+
+    /* The family */
+    "POST /api/people": ["admin", (c) => {
+      if (people().length >= 12) throw new Problem(400, "There's room for 12 people and pets.");
+      const p = personFields(c.body);
+      const id = store.run("insert into people (name, kind, colour, sort) values (?,?,?,(select coalesce(max(sort),0)+1 from people))", p.name, p.kind, p.colour).lastInsertRowid;
+      tell("state");
+      return { id: Number(id) };
+    }],
+    "PATCH /api/people/:id": ["admin", (c) => {
+      const p = personFields(c.body);
+      if (!store.run("update people set name = ?, kind = ?, colour = ? where id = ?", p.name, p.kind, p.colour, c.params.id).changes) throw new Problem(404, "They've been taken out already.");
+      tell("state");
+      return { ok: true };
+    }],
+    "POST /api/people/order": ["admin", (c) => {
+      if (!Array.isArray(c.body.ids) || c.body.ids.length > 12) throw new Problem(400, "Try that again.");
+      store.tx(() => c.body.ids.forEach((id, i) => store.run("update people set sort = ? where id = ?", i + 1, Number(id) || 0)));
+      tell("state");
+      return { ok: true };
+    }],
+    "DELETE /api/people/:id": ["admin", (c) => {
+      store.run("delete from people where id = ?", c.params.id);
+      tell("state");
+      return { ok: true };
+    }],
+    "POST /api/household": ["admin", (c) => {
+      store.setSetting("colour_by", oneOf(c.body.colourBy, "Colour by", ["person", "type"]));
+      tell("state");
+      return { ok: true };
+    }],
+
+    /* Calendar */
+    "GET /api/events": ["family", (c) => calendar.list(c.query.get("from"), c.query.get("to"))],
+    "POST /api/events": ["family", async (c) => changed("events", { event: await calendar.add(c.body) })],
+    "PATCH /api/events/:id": ["family", async (c) => changed("events", { event: await calendar.change(c.params.id, c.body) })],
+    "POST /api/events/:id/move-one": ["family", async (c) => changed("events", { event: await calendar.moveOne(c.params.id, c.body) })],
+    "DELETE /api/events/:id": ["family", async (c) => {
+      await calendar.remove(c.params.id, c.query.get("version"), c.query.get("onDate"));
+      return changed("events", { ok: true });
+    }],
+    "POST /api/tohyee": ["admin", async (c) => {
+      const organisation = await calendar.tohyee.connect(c.body.url, c.body.key);
+      tell("state");
+      return changed("events", { organisation });
+    }],
+    "DELETE /api/tohyee": ["admin", () => {
+      calendar.tohyee.disconnect();
+      tell("state");
+      return changed("events", { ok: true });
+    }],
+
+    /* Weather */
+    "GET /api/weather": ["family", () => {
+      weather.poll();
+      return { weather: weather.view(), place: household().place };
+    }],
+    "GET /api/places": ["admin", async (c) => ({ places: await weather.search(c.query.get("name")) })],
+    "POST /api/place": ["admin", async (c) => {
+      await weather.setPlace(c.body);
+      tell("state");
+      return { weather: weather.view() };
+    }],
+
+    /* Photos */
+    "GET /api/photos": ["family", () => ({ photos: photos.list() })],
+    "DELETE /api/photos/:id": ["signed", (c) => {
+      photos.remove(c.params.id);
+      return changed("photos", { ok: true });
+    }],
+
+    "GET /api/server": ["admin", () => ({ version, publicAddress: readPublicAddress(), lastBackup: store.lastBackup(), dataDir: store.dataDir })],
+  };
+  function inviteAnswer(c, token) {
+    const link = `${readPublicAddress() || c.origin}/#join=${token}`;
+    return { link, qr: qrPicture(link), atServerOnly: link.startsWith("http://") };
+  }
+  function changed(what, answer) {
+    tell(what);
+    return answer;
+  }
+  function personFields(body) {
+    const colour = Number(body.colour);
+    if (!Number.isInteger(colour) || colour < 0 || colour > 7) throw new Problem(400, "Pick a colour.");
+    return { name: text(body.name, "Name", { max: 30 }), kind: oneOf(body.kind, "Who they are", ["adult", "child", "pet"]), colour };
+  }
+  function needMain(c) {
+    if (c.door !== "main") throw new Problem(403, "Sign in at BooBooHome's https address, not this one. This address is only for the kitchen screen.");
+  }
+
+  const table = Object.entries(routes).map(([name, [who, work]]) => {
+    const [method, where] = name.split(" ");
+    const keys = [];
+    const pattern = new RegExp(`^${where.replace(/:(\w+)/g, (_, k) => (keys.push(k), "([A-Za-z0-9:-]{1,64})"))}$`);
+    return { method, pattern, keys, who, work };
+  });
+
+  function readBody(request, max) {
+    return new Promise((resolve, reject) => {
+      const chunks = [];
+      let size = 0;
+      request.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > max) {
+          reject(new Problem(413, "That's too big."));
+          request.pause();
+        } else chunks.push(chunk);
+      });
+      request.on("end", () => resolve(Buffer.concat(chunks)));
+      request.on("error", reject);
+    });
+  }
+
+  function handler(door) {
+    return async (request, response) => {
+      for (const [k, v] of Object.entries(HEADERS)) response.setHeader(k, v);
+      const json = (status, body) => {
+        response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...(status === 413 ? { connection: "close" } : {}) });
+        response.end(JSON.stringify(body));
+      };
+      try {
+        const host = String(request.headers.host || "").toLowerCase();
+        const name = host.replace(/:\d+$/, "");
+        const atServer = name === "localhost" || name === "127.0.0.1";
+        // Only names that are really this server's, so another website can't point its own name here.
+        const okHost = door === "main" ? atServer || /^[a-z0-9-]+\.[a-z0-9-]+\.ts\.net$/.test(name) : net.isIPv4(name) || /^[a-z0-9-]+(\.local|\.lan|\.home)?$/.test(name);
+        if (!okHost) return json(421, { error: "That isn't one of BooBooHome's addresses." });
+        const secure = door === "main" && !atServer;
+        const origin = `${secure ? "https" : "http"}://${host}`;
+        const url = new URL(request.url, "http://x");
+        const reading = request.method === "GET" || request.method === "HEAD";
+        if (!reading && request.headers.origin !== origin) return json(403, { error: "That didn't come from BooBooHome." });
+
+        const cookieName = `${secure ? "__Host-" : ""}booboo${door === "home" ? "-screen" : ""}`;
+        const cookies = Object.fromEntries(String(request.headers.cookie || "").split(";").map((p) => p.trim().split(/=(.*)/s).slice(0, 2)));
+        const token = cookies[cookieName] || null;
+        const user = door === "main" && token ? auth.user(token) : null;
+        let screen = null;
+        if (token && !user) {
+          screen = store.get("select id, name, theme, last_seen from screens where token_hash = ?", sha256(token)) || null;
+          if (screen && screen.last_seen < Date.now() - 60000) store.run("update screens set last_seen = ? where id = ?", Date.now(), screen.id);
+        }
+        const cookie = (value, age) => response.setHeader("set-cookie", `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? "; Secure" : ""}`);
+        const forwarded = String(request.headers["x-forwarded-for"] || "").split(",").pop().trim();
+        const c = {
+          door, user, screen, token, key: token && sha256(token), origin, query: url.searchParams, params: {}, body: {},
+          address: door === "main" && net.isIP(forwarded) ? forwarded : request.socket.remoteAddress || "?",
+          device: String(request.headers["user-agent"] || "").slice(0, 200),
+          setCookie: (value) => cookie(value, 60 * 60 * 24 * 365), clearCookie: () => cookie("", 0),
+        };
+        const allow = (who) => {
+          if (who === "anyone") return;
+          if (!user && !(who === "family" && screen)) throw new Problem(401, "Sign in to BooBooHome first.", "signed_out");
+          if (who === "admin" && user.role !== "admin") throw new Problem(403, "Only a parent login set as admin can change this.");
+        };
+
+        if (url.pathname === "/api/live" && request.method === "GET") {
+          allow("family");
+          if ([...live].filter((x) => x.key === c.key).length >= 12 || live.size >= 200) throw new Problem(429, "Too many windows are open.");
+          response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" });
+          response.write("retry: 4000\n\n");
+          const client = { response, key: c.key, userId: user ? user.id : null, screenId: screen ? screen.id : null };
+          live.add(client);
+          response.on("close", () => live.delete(client));
+          return undefined;
+        }
+        if (url.pathname === "/api/photos" && request.method === "POST") {
+          allow("signed");
+          if (request.headers["content-type"] !== "image/jpeg") throw new Problem(415, "Photos come as JPEGs.");
+          const id = photos.add(await readBody(request, photos.MAX_BYTES), user.name);
+          tell("photos");
+          return json(201, { id });
+        }
+        const picture = /^\/photos\/([0-9a-f-]{36})\.jpg$/.exec(url.pathname);
+        if (picture && reading) {
+          allow("family");
+          const body = await fs.promises.readFile(photos.path(picture[1]));
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800, immutable" });
+          return response.end(request.method === "HEAD" ? undefined : body);
+        }
+        if (url.pathname.startsWith("/api/")) {
+          let known = false;
+          for (const route of table) {
+            const m = route.pattern.exec(url.pathname);
+            if (!m) continue;
+            known = true;
+            if (route.method !== request.method) continue;
+            allow(route.who);
+            route.keys.forEach((k, i) => (c.params[k] = m[i + 1]));
+            if (!reading && request.method !== "DELETE") {
+              if (!/^application\/json\b/.test(request.headers["content-type"] || "")) throw new Problem(415, "Send that as JSON.");
+              try {
+                c.body = JSON.parse((await readBody(request, 64 * 1024)).toString("utf8"));
+              } catch (error) {
+                throw error instanceof Problem ? error : new Problem(400, "That didn't come through properly. Try again.");
+              }
+              if (!c.body || typeof c.body !== "object" || Array.isArray(c.body)) throw new Problem(400, "That didn't come through properly. Try again.");
+            }
+            return json(200, await route.work(c));
+          }
+          throw new Problem(known ? 405 : 404, "BooBooHome doesn't have that.");
+        }
+        if (!reading) throw new Problem(405, "BooBooHome doesn't have that.");
+        const file = files.get(url.pathname === "/" || url.pathname === "/screen" ? "/index.html" : url.pathname);
+        if (!file) throw new Problem(404, "There's nothing at that address.");
+        response.setHeader("etag", file.etag);
+        response.setHeader("cache-control", file.type === "font/woff2" ? "public, max-age=2592000" : "no-cache");
+        if (request.headers["if-none-match"] === file.etag) {
+          response.writeHead(304);
+          return response.end();
+        }
+        response.writeHead(200, { "content-type": file.type, "content-length": file.body.length });
+        return response.end(request.method === "HEAD" ? undefined : file.body);
+      } catch (error) {
+        if (response.headersSent) return response.destroy();
+        if (error instanceof Problem) return json(error.status, { error: error.message, code: error.code });
+        console.error(`${wallClock()} ${request.method} ${String(request.url).split("?")[0]}:`, error);
+        return json(500, { error: "Something went wrong on the server. Try again." });
+      }
+    };
+  }
+
+  const timers = [
+    setInterval(() => {
+      for (const client of live) client.response.write(": still here\n\n");
+      if (live.size) calendar.tohyee.poll();
+    }, 25000),
+    setInterval(() => weather.poll(), 5 * 60000),
+  ];
+  for (const t of timers) t.unref();
+  const limits = { headersTimeout: 15000, requestTimeout: 60000 };
+  return {
+    auth,
+    calendar,
+    weather,
+    main: http.createServer(limits, handler("main")),
+    home: http.createServer(limits, handler("home")),
+    close() {
+      timers.forEach(clearInterval);
+      dropClients(() => true);
+    },
+  };
+}
+module.exports = { makeApp };

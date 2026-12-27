@@ -1,0 +1,15 @@
+{
+  "name": "booboohome-server",
+  "version": "0.2.0",
+  "private": true,
+  "description": "BooBooHome: the family's kitchen screen and phone app, run on their own Windows server",
+  "license": "Apache-2.0",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test --test-concurrency=2 test/*.test.js"
+  },
+  "engines": { "node": ">=22.13" },
+  "dependencies": { "qrcode-generator": "2.0.4" },
+  "devDependencies": { "acorn": "8.15.0" }
+}

@@ -1,0 +1,136 @@
+"use strict";
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
+const { today } = require("./util");
+
+/* Each entry takes the database from the version before it to the next. Never edit one that has been released: add another. */
+const MIGRATIONS = [
+  `
+  create table settings (key text primary key, value text not null) strict;
+  create table people (
+    id integer primary key autoincrement, name text not null, kind text not null check (kind in ('adult','child','pet')),
+    colour integer not null, sort integer not null
+  ) strict;
+  create table users (
+    id integer primary key autoincrement, username text not null unique collate nocase, name text not null,
+    role text not null check (role in ('admin','member')), password_hash text not null, totp_secret text not null,
+    totp_last_step integer not null default 0, theme text not null default 'lilac', created_at text not null
+  ) strict;
+  create table backup_codes (
+    user_id integer not null references users(id) on delete cascade, code_hash text not null, used_at text, primary key (user_id, code_hash)
+  ) strict;
+  create table sessions (
+    token_hash text primary key, user_id integer not null references users(id) on delete cascade, device text not null,
+    created_at integer not null, last_seen integer not null
+  ) strict;
+  create table invites (
+    token_hash text primary key, kind text not null check (kind in ('setup','invite','reset')), role text not null,
+    name text not null, user_id integer references users(id) on delete cascade, totp_secret text not null, expires_at integer not null
+  ) strict;
+  create table screens (
+    id integer primary key autoincrement, name text not null, token_hash text not null unique, theme text not null default 'lilac',
+    created_at text not null, last_seen integer not null
+  ) strict;
+  create table events (
+    id integer primary key autoincrement, title text not null, label text not null, start_date text not null, end_date text not null,
+    start_time text, end_time text, notes text, repeat text, repeat_until text, skips text not null default '[]',
+    version integer not null default 1, request_key text not null unique
+  ) strict;
+  create table event_people (
+    event_id text not null, person_id integer not null references people(id) on delete cascade, primary key (event_id, person_id)
+  ) strict;
+  create table photos (id text primary key, added_at integer not null, added_by text not null, bytes integer not null) strict;
+  `,
+];
+
+/** Opens (or makes) the family's database in dataDir. */
+function openStore(dataDir) {
+  fs.mkdirSync(path.join(dataDir, "photos"), { recursive: true });
+  fs.mkdirSync(path.join(dataDir, "backups"), { recursive: true });
+  const file = path.join(dataDir, "booboohome.db");
+  const keyFile = path.join(dataDir, "secret.key");
+  const fresh = !fs.existsSync(file);
+  if (!fs.existsSync(keyFile)) {
+    if (!fresh) throw new Error("secret.key is missing from the data folder. Put it back from a backup: saved keys and sign-in codes can't be read without it.");
+    fs.writeFileSync(keyFile, crypto.randomBytes(32).toString("base64"), { mode: 0o600 });
+  }
+  const key = Buffer.from(fs.readFileSync(keyFile, "utf8").trim(), "base64");
+  if (key.length !== 32) throw new Error("secret.key is damaged.");
+
+  const db = new DatabaseSync(file);
+  db.exec("pragma journal_mode = wal; pragma foreign_keys = on; pragma busy_timeout = 5000;");
+
+  const store = {
+    db,
+    dataDir,
+    all: (sql, ...args) => db.prepare(sql).all(...args),
+    get: (sql, ...args) => db.prepare(sql).get(...args),
+    run: (sql, ...args) => db.prepare(sql).run(...args),
+    tx(work) {
+      db.exec("begin immediate");
+      try {
+        const result = work();
+        db.exec("commit");
+        return result;
+      } catch (error) {
+        db.exec("rollback");
+        throw error;
+      }
+    },
+    setting(name, fallback = null) {
+      const row = store.get("select value from settings where key = ?", name);
+      return row ? JSON.parse(row.value) : fallback;
+    },
+    setSetting(name, value) {
+      if (value === null) store.run("delete from settings where key = ?", name);
+      else store.run("insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value", name, JSON.stringify(value));
+    },
+    seal(plain) {
+      const iv = crypto.randomBytes(12);
+      const cipher = crypto.createCipheriv("aes-256-gcm", key, iv);
+      const body = Buffer.concat([cipher.update(plain, "utf8"), cipher.final()]);
+      return Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
+    },
+    unseal(sealed) {
+      const raw = Buffer.from(sealed, "base64");
+      const decipher = crypto.createDecipheriv("aes-256-gcm", key, raw.subarray(0, 12));
+      decipher.setAuthTag(raw.subarray(12, 28));
+      return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString("utf8");
+    },
+    /** A dated copy of the database; keeps the newest 14. Returns its file name. */
+    backUp(label = today()) {
+      const dir = path.join(dataDir, "backups");
+      const target = path.join(dir, `booboohome-${label}.db`);
+      const part = `${target}.part`;
+      fs.rmSync(part, { force: true });
+      db.prepare("vacuum into ?").run(part);
+      fs.renameSync(part, target);
+      const daily = fs.readdirSync(dir).filter((f) => /^booboohome-\d{4}-\d\d-\d\d\.db$/.test(f)).sort();
+      for (const old of daily.slice(0, -14)) fs.rmSync(path.join(dir, old), { force: true });
+      return path.basename(target);
+    },
+    lastBackup() {
+      const files = fs.readdirSync(path.join(dataDir, "backups")).filter((f) => /^booboohome-\d{4}-\d\d-\d\d\.db$/.test(f)).sort();
+      return files.length ? files[files.length - 1].slice(11, 21) : null;
+    },
+    close: () => db.close(),
+  };
+
+  const version = db.prepare("pragma user_version").get().user_version;
+  if (version > MIGRATIONS.length) {
+    db.close();
+    throw new Error("This data was made by a newer BooBooHome. Install the newest version again.");
+  }
+  if (version > 0 && version < MIGRATIONS.length) store.backUp(`before-update-from-${version}`);
+  for (let v = version; v < MIGRATIONS.length; v += 1) {
+    store.tx(() => {
+      db.exec(MIGRATIONS[v]);
+      db.exec(`pragma user_version = ${v + 1}`);
+    });
+  }
+  return store;
+}
+
+module.exports = { openStore };
