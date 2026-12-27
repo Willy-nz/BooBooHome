@@ -56,7 +56,7 @@ async function join(link, password) {
     const password = "a different long password";
     const { backupCodes } = await join(a, password);
     fs.writeFileSync(z, JSON.stringify({ password, backupCodes }));
-  } else if (what === "nothing-new" || what === "update") {
+  } else if (what === "nothing-new" || what === "update" || what === "update-or-back") {
     const saved = JSON.parse(fs.readFileSync(a, "utf8"));
     const b = browser(MAIN);
     await b("POST", "/api/sign-in", { username: "tester", password: saved.password, code: saved.backupCodes.pop() });
@@ -85,7 +85,9 @@ async function join(link, password) {
         }
         const now = await b("GET", "/api/update").catch(() => null);
         if (now && now.progress && now.progress.message !== said) console.log(`  ${(said = now.progress.message)}`);
-        assert.notEqual(now && now.progress && now.progress.state, "failed", said);
+        const failed = now && now.progress && now.progress.state === "failed";
+        if (failed && what === "update-or-back" && /was put back/.test(said)) return console.log("Went back, as it should when the release can't open newer data.");
+        assert.ok(!failed, said);
       }
       console.log(`Updated to ${z} with the button.`);
     }

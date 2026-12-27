@@ -1,6 +1,6 @@
 # Sets up (or updates) BooBooHome's Windows service. BooBooHomeSetup.exe runs this as Administrator after copying the program.
 #   Program:  <InstallDir>                  (node, app, service, scripts, tray)
-#   Data:     %ProgramData%\BooBooHome      (data, logs, service, tmp); kept through updates and uninstalls
+#   Data:     %ProgramData%\BooBooHome      (data, logs, service, tmp, setup-logs); kept through updates and uninstalls
 # The service runs as NT SERVICE\BooBooHome, its own limited account. Safe to run again.
 param(
   [Parameter(Mandatory = $true)][string]$InstallDir,
@@ -17,8 +17,11 @@ $UpdateStatus = Join-Path $Root 'update-status'
 $Port = 8099
 $ScreenPort = 8098
 $Account = 'NT SERVICE\BooBooHome'
-New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
-Start-Transcript -Path (Join-Path $Logs 'setup.log') -Append | Out-Null
+# Not in $Logs: an administrator never writes where the service can.
+$SetupLogs = Join-Path $Root 'setup-logs'
+. (Join-Path $PSScriptRoot 'links.ps1')
+New-Item -ItemType Directory -Force -Path $Root, $SetupLogs | Out-Null
+Start-Transcript -Path (Join-Path $SetupLogs 'setup.log') -Append | Out-Null
 
 function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
   & $Exe @Arguments
@@ -27,11 +30,13 @@ function Invoke-Checked([string]$Exe, [string[]]$Arguments) {
 try {
   if (Get-Service -Name 'BooBooHome' -ErrorAction SilentlyContinue) { Stop-Service -Name 'BooBooHome' -Force }
 
+  Remove-Links $Root
+
   # Only Administrators, SYSTEM and the service can open the data: calendar, photos, logins.
   # Anyone can make folders in ProgramData, so take it over first, in case someone else made this one.
   Invoke-Checked 'icacls.exe' @($Root, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q')
   Invoke-Checked 'icacls.exe' @($Root, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/Q')
-  New-Item -ItemType Directory -Force -Path $Data, $ServiceDir, $Temp, $UpdateRequest, $UpdateStatus | Out-Null
+  New-Item -ItemType Directory -Force -Path $Data, $Logs, $ServiceDir, $Temp, $UpdateRequest, $UpdateStatus | Out-Null
   foreach ($child in Get-ChildItem -LiteralPath $Root -Force) {
     $reset = @($child.FullName, '/reset')
     if ($child.PSIsContainer) { $reset += '/T' }

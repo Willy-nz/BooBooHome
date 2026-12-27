@@ -3,6 +3,9 @@
 # The note the server leaves only says "please": this script decides for itself what to fetch, always the newest release of
 # Willy-nz/BooBooHome, only if it's newer, and only installs it if its SHA-256 matches the release's. It copies the database
 # and keeps the old program first, and puts them back if the new version doesn't start.
+#
+# It runs as SYSTEM, so while the service is running it never writes or deletes anything in a folder the service can write to:
+# the server takes its own note away. Those folders are only touched with the service stopped and any links taken out (links.ps1).
 param(
   # Tests only (test-install.ps1, run by an administrator): pretend the new version didn't start.
   [switch]$TestFailure
@@ -18,7 +21,12 @@ $Request = Join-Path $Root 'update-request\request.txt'
 $StatusFile = Join-Path $Root 'update-status\status.json'
 $Work = Join-Path $Root 'update-work'
 $Previous = Join-Path $Work 'previous'
-$Log = Join-Path $Root 'logs\update.log'
+$Saved = Join-Path $Work 'data'
+$SetupLogs = Join-Path $Root 'setup-logs'
+$Log = Join-Path $SetupLogs 'update.log'
+$Handled = Join-Path $Root 'update-status\handled.txt'
+$DbFiles = @('booboohome.db', 'booboohome.db-wal', 'booboohome.db-shm')
+. (Join-Path $PSScriptRoot 'links.ps1')
 
 function Note([string]$Text) { Add-Content -Path $Log -Value "$(Get-Date -Format s) $Text" -Encoding UTF8; Write-Host $Text }
 function Status([string]$State, [string]$Message) {
@@ -51,7 +59,11 @@ $mutex = New-Object Threading.Mutex($true, 'Global\BooBooHomeUpdater', [ref]$cre
 if (-not $created) { exit 0 }
 $moved = $false
 try {
-  Remove-Item -LiteralPath $Request -Force -ErrorAction SilentlyContinue
+  # Each note is dealt with once, even if the server isn't well enough to take it away.
+  $asked = if (Test-Path -LiteralPath $Request) { (Get-Item -LiteralPath $Request -Force).LastWriteTimeUtc.Ticks } else { 0 }
+  $done = if (Test-Path $Handled) { [long](Get-Content $Handled -TotalCount 1) } else { 0 }
+  if (-not $TestFailure -and $asked -le $done) { exit 0 }
+  [IO.File]::WriteAllText($Handled, "$asked")
   Status 'working' 'Looking for the new version.'
   $old = Get-InstalledVersion
 
@@ -83,12 +95,14 @@ try {
   if (-not $expected -or $actual -ne $expected) { throw 'The download wasn''t complete, so it wasn''t installed.' }
 
   Status 'working' "Backing up, then installing version $new."
-  $env:BOOBOOHOME_DATA = $Data
-  & (Join-Path $InstallDir 'node\node.exe') '--disable-warning=ExperimentalWarning' (Join-Path $InstallDir 'app\src\main.js') 'back-up' | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'The backup didn''t work, so nothing was installed.' }
   Copy-Item $InstallDir $Previous -Recurse -Force
   $moved = $true
-  $p = Start-Process $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $Root 'logs\update-install.log')`"") -Wait -PassThru
+  Stop-Service BooBooHome -Force
+  Remove-Links $Data
+  New-Item -ItemType Directory -Force -Path $Saved | Out-Null
+  foreach ($file in $DbFiles) { if (Test-Path (Join-Path $Data $file)) { Copy-Item (Join-Path $Data $file) $Saved } }
+  if (-not (Test-Path (Join-Path $Saved $DbFiles[0]))) { throw 'The backup didn''t work.' }
+  $p = Start-Process $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$(Join-Path $SetupLogs 'update-install.log')`"") -Wait -PassThru
   Note "The installer finished with exit code $($p.ExitCode)."
   if ($TestFailure) { throw 'Failing on purpose (test).' }
   if ($p.ExitCode -ne 0 -or -not (Test-Running "$new")) { throw "Version $new didn't start." }
@@ -112,11 +126,11 @@ try {
       if (-not $back) {
         # The new version may have changed the database so the old one can't open it: go back to the copy made just before.
         Stop-Service BooBooHome -Force -ErrorAction SilentlyContinue
-        $db = Join-Path $Data 'booboohome.db'
-        $aside = Join-Path $Data "backups\after-failed-update-$(Get-Date -Format yyyyMMdd-HHmmss).db"
-        Move-Item $db $aside -Force
-        Remove-Item "$db-wal", "$db-shm" -Force -ErrorAction SilentlyContinue
-        Copy-Item (Join-Path $Data 'backups\booboohome-before-update.db') $db
+        Remove-Links $Data
+        $aside = Join-Path $Root "setup-logs\after-failed-update-$(Get-Date -Format yyyyMMdd-HHmmss)"
+        New-Item -ItemType Directory -Force -Path $aside | Out-Null
+        foreach ($file in $DbFiles) { if (Test-Path (Join-Path $Data $file)) { Move-Item (Join-Path $Data $file) $aside -Force } }
+        foreach ($file in $DbFiles) { if (Test-Path (Join-Path $Saved $file)) { Copy-Item (Join-Path $Saved $file) $Data } }
         $back = (Invoke-Configure) -and (Test-Running "$old")
       }
       if (-not $back) { throw 'the old version didn''t start' }

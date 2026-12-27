@@ -112,7 +112,7 @@ begin
   end;
   if not Ok then
     SuppressibleMsgBox('BooBooHome was copied to this computer, but it isn''t running yet.' + #13#10#13#10 + Why + #13#10#13#10 +
-      'The details are in ' + ExpandConstant('{commonappdata}\BooBooHome\logs\setup.log') + '.', mbError, MB_OK, IDOK);
+      'The details are in ' + ExpandConstant('{commonappdata}\BooBooHome\setup-logs\setup.log') + '.', mbError, MB_OK, IDOK);
 end;
 
 function GetCustomSetupExitCode(): Integer;
