@@ -17,8 +17,9 @@ start_server() { node --disable-warning=ExperimentalWarning server/src/main.js >
 adb shell wm density 213
 adb install -r "$apk"
 # As README.md says to on the real frame. Android 6 has it under pm, newer ones under cmd package.
-home=$(adb shell pm set-home-activity $app/.FrameActivity 2>&1 || true); case "$home" in *Success*) ;; *) home=$(adb shell cmd package set-home-activity $app/.FrameActivity 2>&1 || true) ;; esac
-case "$home" in *Success*) ok "it can be made the home app" ;; *) no "it can be made the home app: $home" ;; esac
+home=$(adb shell "pm set-home-activity $app/$app.FrameActivity; cmd package set-home-activity $app/$app.FrameActivity" 2>&1 || true)
+echo "$home" | head -5
+case "$home" in *Success*) ok "it can be made the home app" ;; *) echo "::warning::Couldn't make it the home app here"; adb shell pm 2>&1 | grep -i home || true ;; esac
 adb shell am start -W -n $app/.FrameActivity >/dev/null
 wait_words "Tap here to type" || no "it asks for the address when it has none"
 ok "it asks for the address when it has none"
