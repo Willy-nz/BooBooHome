@@ -19,7 +19,7 @@ namespace BooBooHome.Tray
             {
                 return "{\"version\":\"0.3.0\",\"startedAt\":" + (ms - 260000000L) + ",\"setupNeeded\":" + (ready ? "false" : "true") + ",\"publicAddress\":" + (ready ? "\"https://home-pc.tail1a2b3c.ts.net:8443\"" : "null")
                     + ",\"qr\":" + (ready ? "[\"" + string.Join("\",\"", qr) + "\"]" : "null") + ",\"screenAddresses\":[\"http://192.168.1.20:8098\"],\"screens\":" + (ready ? 1 : 0) + ",\"screenSeenAt\":" + (ready ? ms - 60000 : 0)
-                    + ",\"lastBackup\":\"" + DateTime.Today.ToString("yyyy-MM-dd") + "\",\"tohyeeLinked\":" + (ready ? "true" : "false") + ",\"tohyeeProblem\":null,\"update\":{\"latest\":\"" + (ready ? "0.4.0" : "0.3.0") + "\",\"ready\":" + (ready ? "true" : "false") + ",\"trouble\":null,\"progress\":null}}";
+                    + ",\"lastBackup\":\"" + DateTime.Today.ToString("yyyy-MM-dd") + "\",\"tohyeeLinked\":" + (ready ? "true" : "false") + ",\"tohyeeProblem\":null,\"update\":{\"latest\":\"" + (ready ? "0.4.0" : "0.3.0") + "\",\"ready\":" + (ready ? "true" : "false") + ",\"trouble\":null,\"progress\":null},\"photos\":" + (ready ? "{\"chosen\":true,\"root\":\"D:\\\\BooBooHome Photos\",\"before\":null,\"problem\":null,\"room\":{\"free\":1520000000000,\"total\":2000000000000},\"low\":false,\"counts\":{\"work\":1204,\"personal\":18230,\"frame\":46},\"moving\":null,\"copy\":{\"root\":\"E:\\\\BooBooHome Photos copy\",\"at\":" + (ms - 36000000L) + ",\"problem\":null,\"running\":null}}" : "{\"chosen\":false,\"root\":null,\"before\":null,\"problem\":null,\"room\":null,\"low\":false,\"counts\":{\"work\":0,\"personal\":0,\"frame\":0},\"moving\":null,\"copy\":null}") + "}";
             };
             using (var window = new MainWindow(new Icon(icon), Image.FromStream(logo)))
             {
@@ -39,8 +39,9 @@ namespace BooBooHome.Tray
                 };
                 window.Show(Server.Read(sample(false)));
                 shoot("Home", "1-new");
+                shoot("Photos", "1-photos");
                 window.Show(Server.Read(sample(true)));
-                foreach (var page in new[] { "Home", "Phones", "Kitchen screen", "Updates", "Backups", "Settings" }) shoot(page, "2-" + page.Replace(' ', '-').ToLowerInvariant());
+                foreach (var page in new[] { "Home", "Phones", "Kitchen screen", "Photos", "Updates", "Backups", "Settings" }) shoot(page, "2-" + page.Replace(' ', '-').ToLowerInvariant());
                 window.Show(null);
                 shoot("Home", "3-not-answering");
             }

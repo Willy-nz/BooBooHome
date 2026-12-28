@@ -10,7 +10,8 @@ const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter, addressKey }
 const { makeAuth } = require("./auth");
 const { makeCalendar } = require("./calendar");
 const { makeWeather } = require("./weather");
-const { makePhotos } = require("./photos");
+const { cleanJpeg } = require("./photos");
+const { makeLibrary } = require("./library");
 const { makeUpdates } = require("./updates");
 const { makeMusic } = require("./music");
 const { makeMonitor } = require("./monitor");
@@ -18,7 +19,7 @@ const { makeMonitor } = require("./monitor");
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
 const HEADERS = {
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
 };
@@ -52,7 +53,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, sonosOptions }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions }) {
   const auth = makeAuth(store);
   const startedAt = Date.now();
   const live = new Set();
@@ -64,7 +65,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   };
   const calendar = makeCalendar(store, { fetch, onChange: () => tell("events") });
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
-  const photos = makePhotos(store);
+  const library = makeLibrary(store, { choicesDir, onFrame: () => tell("photos"), onState: () => tell("state") });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
   const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
@@ -101,7 +102,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [] };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
       if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
@@ -283,10 +284,17 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
 
     /* Photos */
-    "GET /api/photos": ["family", () => ({ photos: photos.list() })],
-    "DELETE /api/photos/:id": ["signed", (c) => {
-      photos.remove(c.params.id);
-      return changed("photos", { ok: true });
+    "GET /api/photos": ["family", () => ({ photos: library.frame() })],
+    "DELETE /api/photos/:id": ["signed", async (c) => {
+      await library.takeOff(c.params.id);
+      return { ok: true };
+    }],
+    "GET /api/library": ["signed", (c) => ({ ...library.list(c.query.get("folder"), c.query.get("before")), about: library.summary() })],
+    "POST /api/library/start": ["signed", (c) => library.startSending(c.body, c.user)],
+    "POST /api/library/finish": ["signed", (c) => library.finishSending(c.body.key, c.user)],
+    "POST /api/library/:id/frame": ["signed", async (c) => {
+      await library.setFrame(c.params.id, c.body.on === true, c.user.name);
+      return { ok: true };
     }],
 
     /* Music */
@@ -325,7 +333,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       return {
         version, startedAt, setupNeeded: !auth.hasUsers(), publicAddress: address, qr: address ? qrRows(address) : null,
         screenAddresses: homeAddresses().map((a) => `http://${a}:${screenPort}`), screens: seen.n, screenSeenAt: seen.at || 0,
-        lastBackup: store.lastBackup(), tohyeeLinked: t.linked, tohyeeProblem: t.problem || null, update: await updates.view(),
+        lastBackup: store.lastBackup(), tohyeeLinked: t.linked, tohyeeProblem: t.problem || null, update: await updates.view(), photos: library.status(),
       };
     }],
     "POST /api/window/update": ["window", async () => {
@@ -333,6 +341,14 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       return updates.view();
     }],
     "POST /api/window/check": ["window", () => updates.view({ again: true })],
+    "POST /api/window/photos-copy": ["window", () => {
+      library.copyNow();
+      return { ok: true };
+    }],
+    "POST /api/window/photos-look": ["window", async () => {
+      await library.look();
+      return { ok: true };
+    }],
     "POST /api/window/backup": ["window", () => ({ file: store.backUp() })],
 
     "GET /api/server": ["admin", () => ({ version, publicAddress: readPublicAddress(), lastBackup: store.lastBackup(), dataDir: store.dataDir })],
@@ -375,6 +391,31 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       request.on("end", () => resolve(Buffer.concat(chunks)));
       request.on("error", reject);
     });
+  }
+
+  /** Sends a photo or video as it is, or the part of it a player asks for. */
+  function sendFile(request, response, { file, name, type, bytes }, save) {
+    const m = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range || "");
+    let from = 0;
+    let to = bytes - 1;
+    if (m && (m[1] || m[2])) {
+      from = m[1] ? Number(m[1]) : Math.max(0, bytes - Number(m[2]));
+      if (m[1] && m[2]) to = Math.min(to, Number(m[2]));
+      if (from > to) {
+        response.writeHead(416, { "content-range": `bytes */${bytes}` });
+        return response.end();
+      }
+    }
+    const part = Boolean(m && (m[1] || m[2]));
+    response.writeHead(part ? 206 : 200, {
+      "content-type": type, "content-length": to - from + 1, "accept-ranges": "bytes", "cache-control": "private, no-store", ...(part ? { "content-range": `bytes ${from}-${to}/${bytes}` } : {}),
+      "content-disposition": `${save ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`,
+    });
+    if (request.method === "HEAD") return response.end();
+    const stream = fs.createReadStream(file, { start: from, end: to });
+    stream.on("error", () => response.destroy());
+    response.on("close", () => stream.destroy());
+    return stream.pipe(response);
   }
 
   function handler(door) {
@@ -444,14 +485,25 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         if (url.pathname === "/api/photos" && request.method === "POST") {
           allow("signed");
           if (request.headers["content-type"] !== "image/jpeg") throw new Problem(415, "Photos come as JPEGs.");
-          const id = photos.add(await readBody(request, photos.MAX_BYTES), user.name);
-          tell("photos");
-          return json(201, { id });
+          return json(201, { id: library.addToFrame(cleanJpeg(await readBody(request, 6 * 1024 * 1024)), user.name) });
+        }
+        const piece = request.method === "POST" && /^\/api\/library\/send\/([0-9a-f]{40})$/.exec(url.pathname);
+        if (piece) {
+          allow("signed");
+          return json(200, library.takePiece(piece[1], Number(url.searchParams.get("at")), await readBody(request, library.CHUNK), user));
+        }
+        const kept = reading && /^\/library\/([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original)$/.exec(url.pathname);
+        if (kept) {
+          allow("signed");
+          if (kept[2] === "original") return sendFile(request, response, library.original(kept[1]), url.searchParams.has("save"));
+          const body = await library.preview(kept[1], kept[2][0]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=86400" });
+          return response.end(request.method === "HEAD" ? undefined : body);
         }
         const picture = /^\/photos\/([0-9a-f-]{36})\.jpg$/.exec(url.pathname);
         if (picture && reading) {
           allow("family");
-          const body = await fs.promises.readFile(photos.path(picture[1]));
+          const body = await library.preview(picture[1], "l", { frameOnly: true });
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800, immutable" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }
@@ -523,12 +575,14 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     weather,
     updates,
     monitor,
+    library,
     music,
     main: http.createServer(limits, handler("main")),
     home: http.createServer(limits, handler("home")),
     close() {
       timers.forEach(clearInterval);
       monitor.close();
+      library.close();
       dropClients(() => true);
     },
   };

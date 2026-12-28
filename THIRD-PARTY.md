@@ -3,6 +3,8 @@
 - **Home Assistant** (https://github.com/home-assistant/core), Apache License 2.0. How `server/src/sonos.js` groups speakers, waits for them, and names what's playing follows its Sonos integration. Rewritten in JavaScript for BooBooHome.
 - **SoCo** (https://github.com/SoCo/SoCo), MIT License, copyright (c) Rahim Sonawalla and individual contributors. How `server/src/sonos.js` finds speakers and what it says to them follows SoCo, which Home Assistant uses. Rewritten in JavaScript.
 - **python-plexapi** (https://github.com/pushingkarmaorg/python-plexapi), BSD 3-Clause License, copyright (c) Michael Shepanski and contributors. How `server/src/plex.js` signs in and reaches a Plex server follows it. Rewritten in JavaScript.
+- **sharp** (https://github.com/lovell/sharp), Apache License 2.0, with **libvips** and the libraries in it (LGPL-3.0-or-later and others; the list is in `node_modules/@img/sharp-*/README.md`). Used as it is, to make smaller pictures of photos.
+- **libheif-js** (https://github.com/catdad-experiments/libheif-js), LGPL-3.0, a build of **libheif** and **libde265**. Used as it is, to open iPhone photos. Its licence is in `node_modules/libheif-js`, and that folder can be swapped for another build.
 - **qrcode-generator**, MIT License, copyright (c) Kazuhiko Arase. Used as it is.
 - **Figtree** and **Fraunces** fonts, SIL Open Font License 1.1 (`server/public/fonts/LICENSES.txt`).
 

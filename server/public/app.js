@@ -54,12 +54,13 @@
     try {
       response = await fetch(where, { method: method, credentials: "same-origin", headers: body ? { "content-type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
     } catch (e) {
-      throw new Error("Can't reach BooBooHome. Check the Wi-Fi, then try again.");
+      throw Object.assign(new Error("Can't reach BooBooHome. Check the Wi-Fi, then try again."), { offline: true });
     }
     const data = await response.json().catch(function () { return {}; });
     if (!response.ok) {
       const error = new Error(data.error || "Something went wrong. Try again.");
       error.code = data.code;
+      error.offline = !data.error && response.status >= 502 && response.status <= 504; // the server's between two versions, or the way in is down
       throw error;
     }
     return data;
@@ -907,15 +908,7 @@
       return ppage("Week", null, h("div", { class: "row" }, h("p", { class: "grow" }, weekWord(S.start)), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })),
         dayList(S.week, [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(S.start, i); })));
     },
-    photos: function () {
-      const input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
-      input.addEventListener("change", doing(function () { return sendPhotos(Array.prototype.slice.call(input.files)); }));
-      const shown = S.photos.slice(0, S.more || 60);
-      return ppage("Photos", null, h("p", {}, "The ones you add here show on the kitchen screen. Only photos you pick, and only on your own server."), input,
-        button("btn wide", "Add photos", function () { input.click(); }, { id: "add-photos" }),
-        shown.length ? h("div", { class: "photos" }, shown.map(function (p) { return button("", h("img", { src: "/photos/" + p.id + ".jpg", alt: "Photo added by " + p.addedBy, loading: "lazy" }), function () { photoSheet(p); }); })) : h("p", { class: "q" }, "None yet."),
-        S.photos.length > shown.length ? button("btn2 wide", "Show more", function () { S.more = (S.more || 60) + 60; draw(); }) : null);
-    },
+    photos: photosPage,
     server: function () { return ppage("Server", button("btn2", "Back", function () { go("more"); }), serverBody()); },
     music: function () { return ppage("Music", null, musicBody()); },
     more: function () {
@@ -959,10 +952,172 @@
     })));
   }
 
+  /* ---- Photos: Personal, Work and the frame's ---- */
+  const L = { tab: "personal", lists: {}, send: null };
+  async function loadLibrary(more) {
+    const tab = L.tab;
+    if (tab === "frame") return loadPhotos();
+    const have = L.lists[tab];
+    if (more && !(have && have.more)) return;
+    try {
+      const r = await api("GET", "/api/library?folder=" + tab + (more ? "&before=" + have.more : ""));
+      L.lists[tab] = { items: more ? have.items.concat(r.items) : r.items, more: r.more };
+      S.state.library = r.about;
+    } catch (e) { note(e); if (more) throw e; L.lists[tab] = { items: have ? have.items : [], more: null, problem: e.message }; }
+  }
+  function drawPhotos() { if (S.page === "photos" && !over.firstChild) draw(); }
+  function photosPage() {
+    const about = S.state.library;
+    if (!about.chosen) return framePage(true);
+    if (L.tab !== "frame" && !L.lists[L.tab]) loadLibrary().then(drawPhotos);
+    const tabs = h("div", { class: "chips" }, [["personal", "Personal"], ["work", "Work"], ["frame", "Frame"]].map(function (t) { return button("chip", t[1] + (about.counts[t[0]] ? " " + about.counts[t[0]].toLocaleString() : ""), function () { L.tab = t[0]; draw(); loadLibrary().then(drawPhotos); }, { "aria-pressed": String(L.tab === t[0]) }); }));
+    const trouble = [about.problem, about.moving ? "Your photos are moving to their new place: " + about.moving.done + " of " + about.moving.total + "." : "", about.low ? "The drive your photos are on is getting full." : "", about.hasCopy ? about.copyProblem : "There's no second copy of these yet, so keep your originals."].filter(Boolean);
+    const input = h("input", { type: "file", accept: "image/*,video/*", multiple: true, hidden: true });
+    input.addEventListener("change", function () { const files = Array.prototype.slice.call(input.files); input.value = ""; if (files.length) whereSheet(files); });
+    const list = L.lists[L.tab];
+    return ppage("Photos", null, trouble.map(function (x) { return h("p", { class: "small warn" }, x); }), input,
+      L.send ? sendCard() : button("btn wide", "Add photos", function () { input.click(); }, { id: "add-photos" }), tabs,
+      L.tab === "frame" ? frameGrid() : !list ? h("p", { class: "q" }, "Loading…") : h("div", { class: "col" }, list.problem ? h("p", { class: "warn" }, list.problem) : null, list.items.length ? byMonth(list.items) : h("p", { class: "q" }, "None yet."), list.more ? button("btn2 wide", "Show more", doing(async function () { await loadLibrary(true); draw(); })) : null));
+  }
+  function byMonth(items) {
+    const months = [];
+    items.forEach(function (x) {
+      const d = new Date(x.taken);
+      const name = d.toLocaleDateString("en-NZ", { month: "long", year: "numeric" });
+      if (!months.length || months[months.length - 1].name !== name) months.push({ name: name, items: [] });
+      months[months.length - 1].items.push(x);
+    });
+    return months.map(function (m) {
+      return h("section", {}, h("h2", { class: "month" }, m.name), h("div", { class: "photos" }, m.items.map(function (x) {
+        return button(x.onFrame ? "loved" : "", x.kind === "video" ? h("span", { class: "vid" }, h("span", { "aria-hidden": "true" }, "▶"), h("span", { class: "small one" }, x.name)) : h("img", { src: "/library/" + x.id + "/s.jpg", alt: x.name, loading: "lazy", onerror: function (e) { const n = h("span", { class: "vid small" }, x.name); if (e.target.parentNode) e.target.parentNode.replaceChild(n, e.target); } }), function () { lookSheet(items, items.indexOf(x)); });
+      })));
+    });
+  }
+  function lookSheet(items, i) {
+    const x = items[i];
+    const big = x.kind === "video" ? h("video", { src: "/library/" + x.id + "/original", controls: true, playsinline: true, preload: "metadata" }) : h("img", { src: "/library/" + x.id + "/l.jpg", alt: x.name });
+    big.className = "big";
+    const step = function (n, sign, word) { return items[i + n] ? button("btn2", sign, function () { lookSheet(items, i + n); }, { "aria-label": word }) : null; };
+    sheet(new Date(x.taken).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric" }), big,
+      x.kind === "photo" ? button(x.onFrame ? "btn wide" : "btn2 wide", x.onFrame ? "♥ On the frame" : "♡ Show on the frame", doing(async function () {
+        await api("POST", "/api/library/" + x.id + "/frame", { on: !x.onFrame });
+        x.onFrame = !x.onFrame;
+        lookSheet(items, i);
+      }), { "aria-pressed": String(x.onFrame) }) : h("p", { class: "small q" }, "If it doesn't play here, save it and open it on your phone."),
+      h("div", { class: "row" }, step(-1, "‹ Newer", "Newer"), h("a", { class: "btn2 grow", href: "/library/" + x.id + "/original?save", download: x.name }, "Save"), step(1, "Older ›", "Older")),
+      h("p", { class: "small q" }, x.name + (x.addedBy ? ", from " + x.addedBy : "")));
+  }
+  function frameGrid() {
+    const shown = S.photos.slice(0, S.more || 60);
+    return h("div", { class: "col" }, shown.length ? h("div", { class: "photos" }, shown.map(function (p) { return button("", h("img", { src: "/photos/" + p.id + ".jpg", alt: "Photo added by " + p.addedBy, loading: "lazy" }), function () { photoSheet(p); }); })) : h("p", { class: "q" }, S.state.library.chosen ? "None yet. Open one in Personal or Work and tap the heart." : "None yet."),
+      S.photos.length > shown.length ? button("btn2 wide", "Show more", function () { S.more = (S.more || 60) + 60; draw(); }) : null);
+  }
+  /** Before a place for photos is chosen: only the frame's, made smaller. */
+  function framePage() {
+    const input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
+    input.addEventListener("change", doing(function () { return sendPhotos(Array.prototype.slice.call(input.files)); }));
+    return ppage("Photos", null, h("p", {}, "The ones you add here show on the kitchen screen."), input, button("btn wide", "Add photos", function () { input.click(); }, { id: "add-photos" }), frameGrid(),
+      S.state.me.role === "admin" ? h("section", { class: "card" }, h("p", {}, h("b", {}, "Want to keep all your photos here?")), h("p", { class: "q" }, "On the server, open BooBooHome's window, then Photos, and choose a place.")) : null);
+  }
   function photoSheet(p) {
-    const img = h("img", { src: "/photos/" + p.id + ".jpg", alt: "" });
-    img.style.cssText = "width:100%;border-radius:1rem";
-    sheet("Photo", img, button("btn2 wide", "Take it out", confirming("Tap again to take it out", async function () { await api("DELETE", "/api/photos/" + p.id); closeSheet(); await loadPhotos(); draw(); })));
+    const img = h("img", { src: "/photos/" + p.id + ".jpg", alt: "", class: "big" });
+    const kept = S.state.library.chosen;
+    sheet("On the frame", img, button("btn2 wide", kept ? "Take it off the frame" : "Take it out", confirming(kept ? "Tap again to take it off" : "Tap again to take it out", async function () { await api("DELETE", "/api/photos/" + p.id); L.lists = {}; closeSheet(); await loadPhotos(); draw(); })), kept ? h("p", { class: "small q" }, "It stays in your other photos.") : null);
+  }
+  function sized(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB"; }
+  function whereSheet(files) {
+    const total = files.reduce(function (n, f) { return n + f.size; }, 0);
+    const videos = files.filter(function (f) { return f.type.indexOf("video/") === 0; }).length;
+    const photos = files.length - videos;
+    let frame = false;
+    const tick = h("input", { type: "checkbox" });
+    tick.addEventListener("change", function () { frame = tick.checked; });
+    const to = function (folder, name, about) { return button("btn wide", name, function () { closeSheet(); L.tab = folder; sendAll(files, folder, frame); }, { "aria-label": name + ". " + about }); };
+    sheet("Where do they go?", h("p", {}, [photos ? photos + (photos === 1 ? " photo" : " photos") : "", videos ? videos + (videos === 1 ? " video" : " videos") : ""].filter(Boolean).join(" and ") + ", " + sized(total) + "."),
+      photos ? h("label", { class: "tick row" }, tick, h("span", { class: "grow" }, "Also show on the frame")) : null,
+      to("personal", "Personal", "Family photos"), to("work", "Work", "Business photos"), h("p", { class: "small q" }, "They go at full size, and stay on your phone too."));
+  }
+  function sendCard() {
+    const j = L.send;
+    const pct = j.total ? j.sent / j.total * 100 : 0;
+    return h("section", { class: "card col", id: "sending", "aria-live": "off" }, h("p", {}, h("b", {}, j.waiting ? "Waiting for the connection…" : "Sending " + Math.min(j.i + 1, j.n) + " of " + j.n)), bar(pct, "Sent"),
+      h("p", { class: "small q" }, sized(j.sent) + " of " + sized(j.total) + ". Keep BooBooHome open until it's done."), button("btn2 wide", "Stop", function () { j.stop = true; }));
+  }
+  function drawSend() { const c = document.getElementById("sending"); if (c && L.send) c.parentNode.replaceChild(sendCard(), c); }
+  function rest(ms) { return new Promise(function (go) { setTimeout(go, ms); }); }
+  /** Sends photos one after another, in pieces. A lost connection waits and carries on from where it was. */
+  async function sendAll(files, folder, frame) {
+    const j = L.send = { n: files.length, i: 0, sent: 0, total: files.reduce(function (n, f) { return n + f.size; }, 0), waiting: false, stop: false };
+    let fresh = 0;
+    let had = 0;
+    const missed = [];
+    let awake = null;
+    const stayOn = async function () { try { if (navigator.wakeLock && !document.hidden) awake = await navigator.wakeLock.request("screen"); } catch (e) { /* the screen may turn off; it carries on when it's back */ } };
+    const again = function () { stayOn(); };
+    document.addEventListener("visibilitychange", again);
+    stayOn();
+    draw();
+    /** Keeps trying while there's no connection. Other problems go to whoever asked. */
+    const keepTrying = async function (work) {
+      for (let wait = 1000; ; wait = Math.min(wait * 2, 15000)) {
+        try { const r = await work(); if (j.waiting) { j.waiting = false; drawSend(); } return r; } catch (e) {
+          if (!e.offline) throw e;
+          if (j.stop) throw new Error("stopped");
+          j.waiting = true;
+          drawSend();
+          await rest(wait);
+          if (j.stop) throw new Error("stopped");
+        }
+      }
+    };
+    let base = 0;
+    let halt = "";
+    for (; j.i < files.length && !j.stop && !halt; j.i += 1) {
+      const f = files[j.i];
+      drawSend();
+      for (let go = 0; go < 3; go += 1) {
+        try {
+          const s = await keepTrying(function () { return api("POST", "/api/library/start", { folder: folder, name: f.name, size: f.size, taken: f.lastModified, frame: frame }); });
+          if (s.have) { had += 1; break; }
+          let at = s.at;
+          while (at < f.size) {
+            if (j.stop) throw new Error("stopped");
+            j.sent = base + at;
+            drawSend();
+            const piece = f.slice(at, at + 2097152);
+            at = (await keepTrying(function () { return sendPiece(s.key, at, piece); })).at;
+          }
+          const done = await keepTrying(function () { return api("POST", "/api/library/finish", { key: s.key }); });
+          if (done.have) had += 1; else fresh += 1;
+          break;
+        } catch (e) {
+          if (j.stop) break;
+          if (e.code === "start_again" && go < 2) continue;
+          if (["full", "no_drive", "no_place", "moving", "signed_out"].indexOf(e.code) >= 0) halt = e.message;
+          else missed.push(e.message);
+          break;
+        }
+      }
+      base += f.size;
+      j.sent = base;
+    }
+    document.removeEventListener("visibilitychange", again);
+    if (awake) try { awake.release(); } catch (e) { /* already off */ }
+    L.send = null;
+    L.lists = {};
+    await loadLibrary();
+    await loadPhotos();
+    drawPhotos();
+    const words = [fresh ? fresh + " saved." : "", had ? had + (had === 1 ? " was" : " were") + " already there." : "", missed.length ? missed.length + " didn't go: " + missed[0] : "", halt, j.stop ? "Stopped. Pick them again to carry on." : ""].filter(Boolean).join(" ");
+    if (missed.length || halt || j.stop) sheet("Photos", h("p", {}, words)); else toast(words);
+  }
+  async function sendPiece(key, at, piece) {
+    let r;
+    try { r = await fetch("/api/library/send/" + key + "?at=" + at, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: piece }); } catch (e) { throw Object.assign(new Error("No connection"), { offline: true }); }
+    const body = await r.json().catch(function () { return {}; });
+    if (!body.error && r.status >= 502 && r.status <= 504) throw Object.assign(new Error("No connection"), { offline: true });
+    if (!r.ok) throw Object.assign(new Error(body.error || "That didn't go."), { code: body.code });
+    return body;
   }
   /** Makes a photo the size of the screen, which also leaves out where it was taken. */
   function shrink(file) {

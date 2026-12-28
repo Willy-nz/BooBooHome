@@ -8,14 +8,21 @@ const MAIN = "http://localhost:8099";
 const HOME = "http://127.0.0.1:8098";
 function browser(base) {
   let cookie = "";
-  return async (method, where, body) => {
-    const r = await fetch(base + where, { method, headers: { cookie, ...(method === "GET" ? {} : { origin: base }), ...(body ? { "content-type": "application/json" } : {}) }, body: body && JSON.stringify(body) });
+  const ask = async (method, where, body) => {
+    const raw = Buffer.isBuffer(body);
+    const r = await fetch(base + where, { method, headers: { cookie, ...(method === "GET" ? {} : { origin: base }), ...(body ? { "content-type": raw ? "application/octet-stream" : "application/json" } : {}) }, body: raw ? body : body && JSON.stringify(body) });
     const set = r.headers.get("set-cookie");
     if (set) cookie = set.split(";")[0];
     const data = await r.json();
     if (!r.ok) throw new Error(`${method} ${where}: ${r.status} ${data.error}`);
     return data;
   };
+  ask.picture = async (where) => {
+    const r = await fetch(base + where, { headers: { cookie } });
+    if (!r.ok) throw new Error(`${where}: ${r.status} ${await r.text()}`);
+    return Buffer.from(await r.arrayBuffer());
+  };
+  return ask;
 }
 async function join(link, password) {
   const b = browser(MAIN);
@@ -99,7 +106,27 @@ async function join(link, password) {
       }
       console.log(`Updated to ${z} with the button.`);
     }
-  } else throw new Error("first, again, reset, nothing-new or update");
+  } else if (what === "photos") {
+    // photos <state> <place>: sends an ordinary photo and an iPhone one, and looks at both.
+    const saved = JSON.parse(fs.readFileSync(a, "utf8"));
+    const b = browser(MAIN);
+    await b("POST", "/api/sign-in", { username: "tester", password: saved.password, code: saved.backupCodes.pop() });
+    fs.writeFileSync(a, JSON.stringify(saved));
+    for (let i = 0; !(await b("GET", "/api/state")).library.chosen; i += 1) {
+      assert.ok(i < 60, "the chosen place is taken up");
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    const { counts: before } = (await b("GET", "/api/state")).library;
+    for (const name of ["beach.jpg", "beach.heic"]) {
+      const data = fs.readFileSync(`${__dirname}/pictures/${name}`);
+      const s = await b("POST", "/api/library/start", { folder: name.endsWith("heic") ? "work" : "personal", name, size: data.length, taken: Date.now(), frame: true });
+      await b("POST", `/api/library/send/${s.key}?at=0`, data);
+      const { id } = await b("POST", "/api/library/finish", { key: s.key });
+      for (const size of ["s.jpg", "l.jpg"]) assert.ok((await b.picture(`/library/${id}/${size}`)).length > 1000, `${name} ${size}`);
+    }
+    const { counts, problem } = (await b("GET", "/api/state")).library;
+    assert.deepEqual([counts.personal - before.personal, counts.work - before.work, counts.frame - before.frame, problem], [1, 1, 2, null]);
+  } else throw new Error("first, again, reset, nothing-new, photos or update");
   console.log(`${what}: ok`);
 })().catch((error) => {
   console.error(error);

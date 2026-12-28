@@ -1,0 +1,282 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const sharp = require("sharp");
+const { start } = require("./helpers");
+const { safeName, takenFrom } = require("../src/library");
+
+const beach = fs.readFileSync(path.join(__dirname, "pictures", "beach.jpg"));
+const heic = fs.readFileSync(path.join(__dirname, "pictures", "beach.heic"));
+const MARK = ".booboohome-photos";
+
+/** A server with two pretend drives, as tools.ps1 leaves them. */
+async function house(t, { choose = true } = {}) {
+  const top = fs.mkdtempSync(path.join(os.tmpdir(), "boo-photos-"));
+  const choicesDir = path.join(top, "choices");
+  fs.mkdirSync(choicesDir);
+  const drive = (name) => {
+    const dir = path.join(top, name);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, MARK), "x");
+    return dir;
+  };
+  const s = await start(t, { choicesDir });
+  t.after(() => fs.rmSync(top, { recursive: true, force: true }));
+  const { b } = await s.parent();
+  let tick = 0;
+  const pick = async (choice) => {
+    const file = path.join(choicesDir, "photos.json");
+    fs.writeFileSync(file, `\uFEFF${JSON.stringify(choice)}`);
+    fs.utimesSync(file, new Date(), new Date(Date.now() + (tick += 5000)));
+    await s.app.library.readChoices();
+    await s.app.library.settled();
+  };
+  const main = drive("main");
+  if (choose) await pick({ main });
+  /** Sends a file the way the phone does. */
+  const send = async (data, { folder = "personal", name = "IMG_1.jpg", taken = Date.UTC(2025, 5, 1), frame = false, who = b, stopAfter = Infinity, chunk = 20000 } = {}) => {
+    const begun = await who.post("/api/library/start", { folder, name, size: data.length, taken, frame });
+    if (begun.status !== 200 || begun.data.have) return begun;
+    let { at } = begun.data;
+    let pieces = 0;
+    while (at < data.length) {
+      if ((pieces += 1) > stopAfter) return { at, key: begun.data.key };
+      const r = await who.call("POST", `/api/library/send/${begun.data.key}?at=${at}`, data.subarray(at, at + chunk));
+      assert.equal(r.status, 200, JSON.stringify(r.data));
+      at = r.data.at;
+    }
+    return who.post("/api/library/finish", { key: begun.data.key });
+  };
+  const files = (dir = main) => fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && e.name !== MARK).map((e) => path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join("/")).sort();
+  return { ...s, b, top, main, drive, pick, send, files };
+}
+
+test("a photo goes into its folder exactly as it was, under the month it was taken", async (t) => {
+  const { b, send, main, files } = await house(t);
+  const r = await send(beach, { name: "IMG_1.jpg" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(files(), ["Personal/2024-03/IMG_1.jpg"]);
+  assert.deepEqual(fs.readFileSync(path.join(main, "Personal/2024-03/IMG_1.jpg")), beach);
+  const { items } = (await b.get("/api/library?folder=personal")).data;
+  assert.equal(items.length, 1);
+  assert.deepEqual([items[0].name, items[0].kind, items[0].onFrame, new Date(items[0].taken).getFullYear()], ["IMG_1.jpg", "photo", false, 2024]);
+  assert.equal((await b.get("/api/library?folder=work")).data.items.length, 0);
+  // To look at it's smaller, the right way up, and doesn't say where it was taken.
+  const big = await b.get(`/library/${items[0].id}/l.jpg`);
+  const about = await sharp(big.buffer).metadata();
+  assert.deepEqual([about.width, about.height, about.exif], [900, 1200, undefined]);
+  assert.ok((await b.get(`/library/${items[0].id}/s.jpg`)).buffer.length < 40000);
+  const original = await b.get(`/library/${items[0].id}/original?save`);
+  assert.deepEqual(original.buffer, beach);
+  assert.match(original.headers["content-disposition"], /^attachment; filename\*=UTF-8''IMG_1\.jpg$/);
+  const part = await b.call("GET", `/library/${items[0].id}/original`, undefined, { range: "bytes=2-5" });
+  assert.deepEqual([part.status, part.buffer, part.headers["content-range"]], [206, beach.subarray(2, 6), `bytes 2-5/${beach.length}`]);
+});
+
+test("an iPhone photo (HEIC) is kept as it is and can still be looked at", async (t) => {
+  const { b, send, files } = await house(t);
+  const { data } = await send(heic, { name: "IMG_2.HEIC", folder: "work" });
+  assert.deepEqual(files(), ["Work/2024-03/IMG_2.heic"]);
+  const seen = await b.get(`/library/${data.id}/l.jpg`);
+  assert.equal(seen.status, 200, JSON.stringify(seen.data));
+  const { data: px, info } = await sharp(seen.buffer).raw().toBuffer({ resolveWithObject: true });
+  assert.deepEqual([info.width, info.height], [1200, 900]);
+  assert.ok(px[(100 * 1200 + 100) * 3] > 150 && px[(100 * 1200 + 100) * 3 + 2] < 90, "the red corner is red");
+});
+
+test("a send that's cut off carries on where it was, and nothing is kept twice", async (t) => {
+  const { send, files, main, b } = await house(t);
+  const data = crypto.randomBytes(130000);
+  const cut = await send(data, { name: "clip.mov", stopAfter: 3 });
+  assert.equal(cut.at, 60000);
+  assert.deepEqual(files().filter((f) => !f.startsWith(".")), []);
+  assert.equal((await b.post("/api/library/finish", { key: cut.key })).data.code, "start_again");
+  const again = await b.post("/api/library/start", { folder: "personal", name: "clip.mov", size: data.length, taken: Date.UTC(2025, 5, 1) });
+  assert.equal(again.data.at, 60000);
+  // A piece that arrives twice, or out of turn, is left out.
+  assert.equal((await b.call("POST", `/api/library/send/${again.data.key}?at=0`, data.subarray(0, 20000))).data.at, 60000);
+  assert.equal((await send(data, { name: "clip.mov" })).status, 200);
+  assert.deepEqual(fs.readFileSync(path.join(main, "Personal/2025-06/clip.mov")), data);
+  assert.equal((await send(data, { name: "clip.mov" })).data.have, true);
+  assert.equal((await send(data, { name: "another name.mov" })).data.have, true);
+  // A different photo with the same name sits beside it.
+  await send(crypto.randomBytes(500), { name: "clip.mov" });
+  assert.deepEqual(files(), ["Personal/2025-06/clip (2).mov", "Personal/2025-06/clip.mov"]);
+});
+
+test("the heart puts a copy in Frame, and taking it off never loses the photo", async (t) => {
+  const { b, send, files, linkScreen, main } = await house(t);
+  const { b: screen } = await linkScreen(b);
+  const { id } = (await send(beach, { frame: true })).data;
+  assert.deepEqual(files(), ["Frame/IMG_1.jpg", "Personal/2024-03/IMG_1.jpg"]);
+  const [shown] = (await screen.get("/api/photos")).data.photos;
+  assert.equal((await screen.get(`/photos/${shown.id}.jpg`)).status, 200);
+  // The screen can't see anything that isn't on the frame.
+  for (const where of ["/api/library?folder=personal", `/library/${id}/s.jpg`, `/library/${id}/original`]) assert.ok([401, 403].includes((await screen.get(where)).status), where);
+  assert.equal((await screen.get(`/photos/${id}.jpg`)).status, 404);
+  assert.equal((await b.get("/api/library?folder=personal")).data.items[0].onFrame, true);
+  await b.post(`/api/library/${id}/frame`, { on: true });
+  assert.equal((await screen.get("/api/photos")).data.photos.length, 1);
+  await b.post(`/api/library/${id}/frame`, { on: false });
+  assert.deepEqual(files(), ["Personal/2024-03/IMG_1.jpg"]);
+  // Taken off when its Personal file has gone missing: the frame's copy goes back to Personal.
+  await b.post(`/api/library/${id}/frame`, { on: true });
+  fs.rmSync(path.join(main, "Personal/2024-03/IMG_1.jpg"));
+  const f = (await b.get("/api/photos")).data.photos[0];
+  await b.del(`/api/photos/${f.id}`);
+  assert.deepEqual(files(), ["Personal/2024-03/IMG_1.jpg"]);
+  fs.rmSync(path.join(main, "Personal/2024-03/IMG_1.jpg"));
+  assert.equal((await send(beach, { name: "other.jpg" })).status, 200);
+  assert.deepEqual(files(), ["Personal/2024-03/other.jpg"]);
+  assert.equal((await b.post(`/api/library/${(await send(crypto.randomBytes(900), { name: "v.mp4" })).data.id}/frame`, { on: true })).status, 400);
+});
+
+test("photos put in the folders with Windows show up, and moving or deleting them there is noticed", async (t) => {
+  const { app, b, main, files } = await house(t);
+  fs.mkdirSync(path.join(main, "Work", "Rings", "Old ones"), { recursive: true });
+  fs.writeFileSync(path.join(main, "Work", "Rings", "Old ones", "nose print.jpg"), beach);
+  fs.writeFileSync(path.join(main, "Work", "prices.xlsx"), "not a photo");
+  fs.writeFileSync(path.join(main, "Frame", "gran.jpg"), heic);
+  await app.library.look();
+  const [work] = (await b.get("/api/library?folder=work")).data.items;
+  assert.equal(work.name, "nose print.jpg");
+  assert.equal(new Date(work.taken).getMonth(), 2);
+  // What's on the frame is in Personal too.
+  assert.ok(files().includes("Personal/2024-03/gran.jpg"));
+  await app.library.look();
+  assert.equal((await b.get("/api/library?folder=personal")).data.items.length, 1);
+  fs.renameSync(path.join(main, "Work", "Rings", "Old ones", "nose print.jpg"), path.join(main, "Personal", "nose print.jpg"));
+  await app.library.look();
+  const now = (await b.get("/api/library?folder=personal")).data.items;
+  assert.equal(now.find((x) => x.name === "nose print.jpg").id, work.id);
+  fs.rmSync(path.join(main, "Personal", "nose print.jpg"));
+  await app.library.look();
+  assert.equal((await b.get("/api/library?folder=personal")).data.items.length, 1);
+});
+
+test("a drive that's unplugged isn't taken for photos being deleted", async (t) => {
+  const { app, b, send, main } = await house(t);
+  await send(beach);
+  fs.renameSync(main, `${main}-away`);
+  await app.library.look();
+  assert.equal((await b.get("/api/library?folder=personal")).data.items.length, 1);
+  assert.match((await b.get("/api/state")).data.library.problem, /plugged in/);
+  assert.equal((await send(heic, { name: "x.heic" })).data.code, "no_drive");
+  // An empty folder in its place doesn't fool it either.
+  fs.mkdirSync(main);
+  await app.library.look();
+  assert.equal((await b.get("/api/library?folder=personal")).data.items.length, 1);
+  fs.rmSync(main, { recursive: true });
+  fs.renameSync(`${main}-away`, main);
+  await app.library.look();
+  assert.equal((await b.get("/api/state")).data.library.problem, null);
+});
+
+test("before a place is chosen only the frame works; choosing one brings its photos along", async (t) => {
+  const { b, send, pick, main, files, linkScreen } = await house(t, { choose: false });
+  assert.equal((await send(beach)).data.code, "no_place");
+  const { id } = (await b.call("POST", "/api/photos", beach)).data;
+  const { b: screen } = await linkScreen(b);
+  assert.equal((await screen.get(`/photos/${id}.jpg`)).status, 200);
+  await pick({ main });
+  assert.equal((await b.get("/api/state")).data.library.chosen, true);
+  assert.equal((await screen.get(`/photos/${id}.jpg`)).status, 200);
+  const all = files();
+  assert.equal(all.length, 2);
+  assert.ok(all[0].startsWith("Frame/") && all[1].startsWith("Personal/"), all.join());
+  assert.equal((await send(beach)).status, 200);
+});
+
+test("moving to a new place takes everything, and leaves the old folder alone", async (t) => {
+  const { app, b, send, pick, drive, files, main } = await house(t);
+  const { id } = (await send(beach, { frame: true })).data;
+  await send(heic, { folder: "work", name: "a.heic" });
+  const next = drive("next");
+  await pick({ main: next });
+  assert.deepEqual(files(next), ["Frame/IMG_1.jpg", "Personal/2024-03/IMG_1.jpg", "Work/2024-03/a.heic"]);
+  assert.deepEqual(files(main), files(next));
+  assert.equal((await b.get(`/library/${id}/s.jpg`)).status, 200);
+  assert.equal(app.library.status().root, next);
+  assert.equal(app.library.status().before, main);
+  assert.equal((await b.get("/api/library?folder=personal")).data.items[0].id, id);
+  // Somewhere that isn't there: stays put and says so.
+  await pick({ main: path.join(next, "nowhere") });
+  assert.equal(app.library.status().root, next);
+  assert.match(app.library.status().problem, /isn't there/);
+});
+
+test("the second copy has everything, keeps what's deleted, and never writes over an older version", async (t) => {
+  const { app, send, pick, drive, files, main } = await house(t);
+  await send(beach);
+  const copy = drive("copy");
+  await pick({ main, copy });
+  assert.deepEqual(files(copy), files(main));
+  assert.ok(app.library.status().copy.at > 0);
+  fs.rmSync(path.join(main, "Personal/2024-03/IMG_1.jpg"));
+  fs.writeFileSync(path.join(main, "Personal/b.jpg"), beach);
+  await app.library.copyNow();
+  fs.writeFileSync(path.join(main, "Personal/b.jpg"), Buffer.concat([beach, Buffer.from("edited")]));
+  await app.library.copyNow();
+  await app.library.copyNow();
+  const all = files(copy);
+  assert.equal(all.length, 3, all.join());
+  assert.ok(all.includes("Personal/2024-03/IMG_1.jpg"));
+  assert.deepEqual(fs.readFileSync(path.join(copy, "Personal/b.jpg")), beach);
+  fs.renameSync(copy, `${copy}-away`);
+  await app.library.copyNow();
+  assert.match(app.library.status().copy.problem, /Plug it in/);
+  assert.equal(app.library.summary().hasCopy, true);
+});
+
+test("only people with a login can send or see, and one person's half-sent photo isn't another's", async (t) => {
+  const s = await house(t);
+  const stranger = s.browser();
+  assert.equal((await stranger.get("/api/library?folder=personal")).status, 401);
+  assert.equal((await stranger.post("/api/library/start", { folder: "work", name: "a.jpg", size: 5 })).status, 401);
+  const cut = await s.send(beach, { stopAfter: 1, chunk: 100 });
+  const other = s.browser();
+  await s.join(other, (await s.b.post("/api/logins/invite", { name: "Sam", role: "member" })).data.link.split("#join=")[1], "sam");
+  assert.equal((await other.call("POST", `/api/library/send/${cut.key}?at=100`, beach.subarray(100))).status, 410);
+  assert.equal((await other.post("/api/library/finish", { key: cut.key })).status, 410);
+  for (const name of ["virus.exe", "page.svg", "a.jpg.html", ""]) assert.ok((await s.send(beach, { name })).status >= 400, name);
+  for (const folder of ["frame", "../x", undefined]) assert.equal((await s.b.post("/api/library/start", { folder: folder || "", name: "a.jpg", size: 5 })).status, 400);
+  const odd = await s.send(beach, { name: "..\\..\\Windows\\con.jpg", who: other });
+  assert.equal(odd.status, 200);
+  assert.deepEqual(s.files().filter((f) => !f.startsWith(".")), ["Personal/2024-03/photo con.jpg"]);
+});
+
+test("names Windows can keep, and when a photo was taken", () => {
+  assert.equal(safeName('a<b>:"c|?*.JPG'), "abc.jpg");
+  assert.equal(safeName("Kid’s 1st day é.jpeg"), "Kid’s 1st day é.jpeg");
+  assert.equal(safeName("trailing. .png"), "trailing.png");
+  assert.equal(safeName("COM1.png"), "photo COM1.png");
+  assert.equal(safeName("x".repeat(300) + ".jpg").length, 84);
+  const d = new Date(takenFrom(beach));
+  assert.deepEqual([d.getFullYear(), d.getMonth(), d.getDate(), d.getHours()], [2024, 2, 5, 14]);
+  assert.equal(takenFrom(heic), takenFrom(beach));
+  assert.equal(takenFrom(Buffer.from("Exif\0\0II*\0\xff\xff\xff\xff", "latin1")), null);
+});
+
+test("a long list comes a page at a time without missing any", async (t) => {
+  const { app, b, main } = await house(t);
+  for (let i = 0; i < 200; i += 1) {
+    const f = path.join(main, "Personal", `${i}.jpg`);
+    fs.writeFileSync(f, `photo ${i}`);
+    fs.utimesSync(f, new Date(), new Date(Date.UTC(2020, 0, 1 + Math.floor(i / 7))));
+  }
+  await app.library.look();
+  const seen = new Set();
+  let before = "";
+  let pages = 0;
+  do {
+    const r = (await b.get(`/api/library?folder=personal&before=${before}`)).data;
+    r.items.forEach((x) => seen.add(x.id));
+    before = r.more;
+    pages += 1;
+  } while (before);
+  assert.deepEqual([seen.size, pages], [200, 3]);
+});

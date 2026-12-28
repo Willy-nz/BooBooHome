@@ -1,0 +1,516 @@
+"use strict";
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+const { Problem, oneOf, text, today } = require("./util");
+const { makePreviews } = require("./previews");
+
+/*
+ * The family's photos, as ordinary files in ordinary folders: Work, Personal and Frame (docs/PHOTOS.md).
+ * The folders are what's true. The database only remembers what's in them, and looks again every few minutes, so photos put
+ * there with Windows show up too. Nothing here ever writes over a photo or deletes one from Work or Personal.
+ */
+const FOLDERS = { work: "Work", personal: "Personal", frame: "Frame" };
+const PHOTOS = new Set([".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif", ".gif", ".tif", ".tiff", ".dng"]);
+const VIDEOS = new Set([".mp4", ".mov", ".m4v"]);
+const TYPES = { ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif", ".gif": "image/gif", ".tif": "image/tiff", ".tiff": "image/tiff", ".dng": "image/x-adobe-dng", ".mp4": "video/mp4", ".mov": "video/quicktime", ".m4v": "video/mp4" };
+const MARK = ".booboohome-photos"; // shows a drive is the right one, and not an empty stand-in for one that's unplugged
+const CHUNK = 4 * 1024 * 1024;
+const BIGGEST = 8 * 1024 ** 3;
+const SPARE = 2 * 1024 ** 3;
+const PAGE = 90;
+const LOOK_EVERY = 5 * 60000;
+
+const kindOf = (name) => (PHOTOS.has(path.extname(name).toLowerCase()) ? "photo" : VIDEOS.has(path.extname(name).toLowerCase()) ? "video" : null);
+const samePlace = (a, b) => Boolean(a && b) && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
+/** A file name Windows accepts, close to the one it came with. */
+function safeName(input) {
+  const base = String(input || "").split(/[\\/]/).pop().normalize("NFC");
+  const end = path.extname(base).toLowerCase();
+  let stem = base.slice(0, base.length - end.length).replace(/[\u0000-\u001f<>:"|?*\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").replace(/^[. ]+|[. ]+$/g, "").slice(0, 80).trim();
+  if (!stem || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(stem.split(".")[0])) stem = `photo ${stem}`.trim();
+  return stem + end;
+}
+
+/** When a photo was taken, from the details cameras put near the start of the file. Null when it doesn't say. */
+function takenFrom(head) {
+  for (let from = 0; ; ) {
+    const at = head.indexOf("Exif\0\0", from, "latin1");
+    if (at < 0) return null;
+    from = at + 6;
+    try {
+      const t = head.subarray(at + 6);
+      const little = t.toString("latin1", 0, 2) === "II";
+      if (!little && t.toString("latin1", 0, 2) !== "MM") continue;
+      const n16 = (o) => (little ? t.readUInt16LE(o) : t.readUInt16BE(o));
+      const n32 = (o) => (little ? t.readUInt32LE(o) : t.readUInt32BE(o));
+      const find = (dir, tag) => {
+        const count = Math.min(n16(dir), 200);
+        for (let i = 0; i < count; i += 1) if (n16(dir + 2 + i * 12) === tag) return n32(dir + 2 + i * 12 + 8);
+        return 0;
+      };
+      const more = find(n32(4), 0x8769);
+      const where = more && find(more, 0x9003);
+      const m = where && /^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)/.exec(t.toString("latin1", where, where + 19));
+      const when = m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : NaN;
+      if (when > 0 && +m[1] > 1980) return when;
+    } catch {
+      /* damaged; look for another */
+    }
+  }
+}
+async function readHead(file) {
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(262144), 0, 262144, 0);
+    return buffer.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
+async function hashFile(file) {
+  const hash = crypto.createHash("sha256");
+  for await (const part of fs.createReadStream(file)) hash.update(part);
+  return hash.digest("hex");
+}
+/** Every photo and video under a folder, as paths from the place's own top. Doesn't follow links. */
+async function* walk(root, inside) {
+  let dir;
+  try {
+    dir = await fs.promises.opendir(path.join(root, inside));
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  for await (const entry of dir) {
+    if (entry.name.startsWith(".")) continue;
+    const at = `${inside}/${entry.name}`;
+    if (entry.isDirectory()) yield* walk(root, at);
+    else if (entry.isFile() && kindOf(entry.name)) yield at;
+  }
+}
+async function roomAt(root) {
+  const s = await fs.promises.statfs(root);
+  return { free: s.bavail * s.bsize, total: s.blocks * s.bsize };
+}
+const exists = (file) => fs.existsSync(file);
+/** A name that isn't taken: "beach.jpg", "beach (2).jpg"... */
+function freeName(dir, name) {
+  const end = path.extname(name);
+  const stem = name.slice(0, name.length - end.length);
+  for (let n = 1; ; n += 1) {
+    const tried = n === 1 ? name : `${stem} (${n})${end}`;
+    if (!exists(path.join(dir, tried))) return path.join(dir, tried);
+  }
+}
+
+function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = () => {} } = {}) {
+  const starting = path.join(store.dataDir, "library"); // only the frame's photos live here, until a place is chosen
+  const previews = makePreviews(path.join(store.dataDir, "previews"));
+  const choicesFile = choicesDir && path.join(choicesDir, "photos.json");
+  const place = () => store.setting("photo_place");
+  const root = () => (place() ? place().root : starting);
+  let choices = { main: null, copy: null };
+  let problem = null;
+  let moving = null; // { to, done, total }
+  let copying = null; // { done, total }
+  let room = null;
+  let looking = null;
+  let closed = false;
+
+  const full = (at) => path.join(root(), ...at.split("/"));
+  const thereAt = (dir) => exists(path.join(dir, MARK));
+  function setUp(dir) {
+    for (const name of [...Object.values(FOLDERS), ".incoming"]) fs.mkdirSync(path.join(dir, name), { recursive: true });
+  }
+  function needPlace() {
+    if (!place()) throw new Problem(409, "First, choose where photos go: on the server, open BooBooHome's window, then Photos.", "no_place");
+    if (!thereAt(root())) throw new Problem(503, "The drive your photos are on isn't there just now. Check it's plugged in to the server.", "no_drive");
+  }
+  const get = (id) => {
+    const row = store.get("select * from library where id = ?", String(id));
+    if (!row) throw new Problem(404, "That photo isn't there any more.");
+    return row;
+  };
+  function remember(row) {
+    // Each new file goes to a name nothing has, so a note already there is about one that's gone.
+    const old = store.get("select id from library where path = ?", row.path);
+    if (old) {
+      store.run("delete from library where id = ?", old.id);
+      previews.forget(old.id);
+    }
+    store.run(
+      "insert into library (id, folder, path, name, kind, bytes, modified, taken, added_at, added_by, source) values (?,?,?,?,?,?,?,?,?,?,?)",
+      row.id, row.folder, row.path, row.name, row.kind, row.bytes, row.modified, row.taken, row.addedAt || Date.now(), row.addedBy || "", row.source || null,
+    );
+    return row.id;
+  }
+  const relative = (file) => path.relative(root(), file).split(path.sep).join("/");
+
+  /* ---- Looking at what's in the folders ---- */
+  async function look() {
+    const here = root();
+    if (!thereAt(here)) {
+      problem = "The drive your photos are on isn't there. Check it's plugged in.";
+      return;
+    }
+    problem = null;
+    room = await roomAt(here).catch(() => null);
+    const known = new Map(store.all("select id, path, bytes, modified from library").map((r) => [r.path.toLowerCase(), r]));
+    const fresh = [];
+    for (const [folder, name] of Object.entries(FOLDERS)) {
+      for await (const at of walk(here, name)) {
+        if (closed || root() !== here) return;
+        const row = known.get(at.toLowerCase());
+        known.delete(at.toLowerCase());
+        const stat = await fs.promises.stat(path.join(here, ...at.split("/"))).catch(() => null);
+        if (!stat || !stat.size) continue;
+        const modified = Math.round(stat.mtimeMs);
+        if (!row) fresh.push({ folder, path: at, bytes: stat.size, modified });
+        else if (row.bytes !== stat.size || Math.abs(row.modified - modified) > 2100) {
+          store.run("update library set bytes = ?, modified = ? where id = ?", stat.size, modified, row.id);
+          previews.forget(row.id);
+        }
+      }
+    }
+    // The drive went away part way: what looked missing isn't.
+    if (!thereAt(here)) return;
+    const gone = [...known.values()];
+    let frameChanged = false;
+    for (const f of fresh) {
+      if (closed || root() !== here) return;
+      if (store.get("select 1 as x from library where path = ?", f.path)) continue; // came in while this was looking
+      // Moved or renamed with Windows: still the same photo.
+      const same = gone.findIndex((g) => g.bytes === f.bytes && Math.abs(g.modified - f.modified) <= 2100 && !exists(full(g.path)));
+      frameChanged = frameChanged || f.folder === "frame";
+      if (same >= 0) {
+        const [was] = gone.splice(same, 1);
+        store.run("update library set path = ?, folder = ?, name = ? where id = ?", f.path, f.folder, path.basename(f.path), was.id);
+        continue;
+      }
+      const taken = (await readHead(full(f.path)).then(takenFrom).catch(() => null)) || f.modified;
+      if (store.get("select 1 as x from library where path = ?", f.path)) continue;
+      remember({ ...f, id: crypto.randomUUID(), name: path.basename(f.path), kind: kindOf(f.path), taken });
+    }
+    for (const g of gone) {
+      if (exists(full(g.path))) continue;
+      frameChanged = frameChanged || g.path.startsWith("Frame/");
+      store.run("delete from library where id = ?", g.id);
+      previews.forget(g.id);
+    }
+    if (place()) for (const f of store.all("select * from library where folder = 'frame' and source is null")) await keepInPersonal(f).catch((e) => console.error("Couldn't copy a frame photo to Personal:", e.message));
+    if (frameChanged) onFrame();
+  }
+  const lookOnce = () => (looking = looking || look().catch((e) => console.error("Looking through the photos failed:", e.message)).finally(() => (looking = null)));
+
+  /** Copies a file inside the place, to a name that isn't taken, and remembers it. */
+  async function copyInside(row, folder, extra) {
+    const part = path.join(root(), ".incoming", `${crypto.randomUUID()}.part`);
+    await fs.promises.copyFile(full(row.path), part);
+    const dir = path.join(root(), FOLDERS[folder], ...(folder === "frame" ? [] : [month(row.taken)]));
+    fs.mkdirSync(dir, { recursive: true });
+    const to = freeName(dir, path.basename(row.path));
+    fs.utimesSync(part, new Date(), new Date(row.modified));
+    fs.renameSync(part, to);
+    return remember({ ...extra, id: crypto.randomUUID(), folder, path: relative(to), name: row.name, kind: row.kind, bytes: row.bytes, modified: row.modified, taken: row.taken });
+  }
+  /** The one of these that is the very same photo. Its file is read there and then: a note about a file that's gone, or damaged, is no copy. */
+  async function twinOf(sha, others) {
+    for (const other of others) if ((await hashFile(full(other.path)).catch(() => null)) === sha) return other.id;
+    return null;
+  }
+  /** Everything on the frame is in Personal too (or Work, if that's where it came from). */
+  async function keepInPersonal(f) {
+    const twin = await twinOf(await hashFile(full(f.path)), store.all("select * from library where folder <> 'frame' and bytes = ?", f.bytes));
+    const source = twin || (await copyInside(f, "personal", { addedBy: f.added_by }));
+    store.run("update library set source = ? where id = ?", source, f.id);
+  }
+  const month = (ms) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  };
+
+  /* ---- The frame ---- */
+  async function setFrame(id, on, by) {
+    const row = get(id);
+    if (row.folder === "frame") throw new Problem(400, "That one is the frame's own copy.");
+    if (row.kind !== "photo") throw new Problem(400, "The frame only shows photos, not videos.");
+    const now = store.all("select * from library where folder = 'frame' and source = ?", row.id);
+    if (on && !now.length) {
+      needPlace();
+      await copyInside(row, "frame", { source: row.id, addedBy: by });
+    }
+    if (!on) for (const f of now) await takeOff(f);
+    onFrame();
+  }
+  /** Takes a photo off the frame. If the frame's copy is the only one, it goes to Personal instead of being lost. */
+  async function takeOff(f) {
+    if (place() && thereAt(root())) {
+      const source = f.source && store.get("select * from library where id = ?", f.source);
+      // No source and never had one, or its file is missing. (One that was deleted with Windows on purpose stays deleted.)
+      if (!f.source || (source && !exists(full(source.path)))) await keepInPersonal(f);
+    }
+    fs.rmSync(full(f.path), { force: true });
+    store.run("delete from library where id = ?", f.id);
+    previews.forget(f.id);
+  }
+
+  /* ---- Coming from a phone, a piece at a time ---- */
+  const sending = new Map(); // key -> { part, folder, name, size, taken, frame, by, at }
+  async function startSending(input, user) {
+    needPlace();
+    if (moving) throw new Problem(503, "The photos are moving to their new place just now. Try again when that's done.", "moving");
+    const folder = oneOf(input.folder, "Where it goes", ["work", "personal"]);
+    const name = safeName(text(input.name, "The photo's name", { max: 250 }));
+    const kind = kindOf(name);
+    if (!kind) throw new Problem(415, "That isn't a photo or video BooBooHome can keep.");
+    const size = Number(input.size);
+    if (!Number.isSafeInteger(size) || size < 1) throw new Problem(400, "That file is empty.");
+    if (size > BIGGEST) throw new Problem(413, "That video is too big to send from here. Copy it to the server's folder with a computer.");
+    const taken = Number(input.taken) > 0 && Number(input.taken) < Date.now() + 86400000 ? Math.round(Number(input.taken)) : Date.now();
+    const frame = input.frame === true && kind === "photo";
+    const have = store.get("select id, path from library where folder = ? and bytes = ? and name = ? collate nocase", folder, size, name);
+    if (have && exists(full(have.path)) && fs.statSync(full(have.path)).size === size) {
+      if (frame) await setFrame(have.id, true, user.name);
+      return { have: true, id: have.id };
+    }
+    room = await roomAt(root());
+    if (room.free < size + SPARE) throw new Problem(507, "The drive your photos are on is nearly full.", "full");
+    const key = crypto.createHash("sha256").update(JSON.stringify([user.id, folder, name, size, taken])).digest("hex").slice(0, 40);
+    const part = path.join(root(), ".incoming", `${key}.part`);
+    fs.mkdirSync(path.dirname(part), { recursive: true });
+    let at = exists(part) ? fs.statSync(part).size : 0;
+    if (at > size) {
+      fs.rmSync(part);
+      at = 0;
+    }
+    if (sending.size > 200) sending.delete(sending.keys().next().value);
+    sending.set(key, { part, folder, name, size, taken, frame, by: user.name, user: user.id, finishing: null });
+    return { key, at };
+  }
+  const sent = (key, user) => {
+    const s = sending.get(String(key));
+    if (!s || s.user !== user.id) throw new Problem(410, "Start that one again.", "start_again");
+    return s;
+  };
+  function takePiece(key, at, data, user) {
+    const s = sent(key, user);
+    const now = exists(s.part) ? fs.statSync(s.part).size : 0;
+    if (s.finishing || at !== now || at + data.length > s.size) return { at: now }; // the phone carries on from here
+    fs.appendFileSync(s.part, data);
+    return { at: now + data.length };
+  }
+  function finishSending(key, user) {
+    const s = sent(key, user);
+    s.finishing = s.finishing || finish(key, s).finally(() => sending.delete(String(key)));
+    return s.finishing;
+  }
+  async function finish(key, s) {
+    if (!exists(s.part) || fs.statSync(s.part).size !== s.size) throw new Problem(409, "Some of that one is missing. It will start again.", "start_again");
+    const sha = await hashFile(s.part);
+    // The same photo under another name is only kept once.
+    const twin = await twinOf(sha, store.all("select * from library where folder = ? and bytes = ?", s.folder, s.size));
+    if (twin) {
+      fs.rmSync(s.part, { force: true });
+      if (s.frame) await setFrame(twin, true, s.by);
+      return { id: twin, have: true };
+    }
+    const taken = (await readHead(s.part).then(takenFrom).catch(() => null)) || s.taken;
+    const dir = path.join(root(), FOLDERS[s.folder], month(taken));
+    fs.mkdirSync(dir, { recursive: true });
+    fs.utimesSync(s.part, new Date(), new Date(taken));
+    const to = freeName(dir, s.name);
+    fs.renameSync(s.part, to);
+    const id = remember({ id: crypto.randomUUID(), folder: s.folder, path: relative(to), name: s.name, kind: kindOf(s.name), bytes: s.size, modified: Math.round(fs.statSync(to).mtimeMs), taken, addedBy: s.by });
+    if (s.frame) await setFrame(id, true, s.by);
+    return { id };
+  }
+
+  /* ---- A new place, and the second copy ---- */
+  /** Copies what isn't at `to` yet, checking each one. Never writes over anything: a changed file goes in beside the old one. */
+  async function copyAll(from, to, progress) {
+    const list = [];
+    for (const name of Object.values(FOLDERS)) for await (const at of walk(from, name)) list.push(at);
+    progress.total = list.length;
+    progress.done = 0;
+    let copied = 0;
+    for (const at of list) {
+      if (closed) throw new Error("stopping");
+      const source = path.join(from, ...at.split("/"));
+      const stat = await fs.promises.stat(source).catch(() => null);
+      progress.done += 1;
+      if (!stat) continue;
+      let target = path.join(to, ...at.split("/"));
+      const same = (s) => s && s.size === stat.size && Math.abs(s.mtimeMs - stat.mtimeMs) <= 2100;
+      const there = await fs.promises.stat(target).catch(() => null);
+      if (same(there)) continue;
+      if (there) {
+        const end = path.extname(target);
+        target = `${target.slice(0, -end.length)} (changed ${new Date(stat.mtimeMs).toISOString().slice(0, 16).replace(/[T:]/g, "-")})${end}`;
+        if (same(await fs.promises.stat(target).catch(() => null))) continue;
+      }
+      if ((await roomAt(to)).free < stat.size + SPARE / 2) throw new Problem(507, "There isn't enough room on that drive.");
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      const part = path.join(to, ".incoming", `${crypto.randomUUID()}.part`);
+      try {
+        await fs.promises.copyFile(source, part);
+        if ((await hashFile(part)) !== (await hashFile(source))) throw new Problem(500, `${path.basename(source)} didn't copy properly.`);
+        await fs.promises.utimes(part, new Date(), stat.mtime);
+        await fs.promises.rename(part, target);
+      } finally {
+        await fs.promises.rm(part, { force: true });
+      }
+      copied += 1;
+    }
+    return copied;
+  }
+  async function moveTo(to) {
+    const from = root();
+    moving = { to, done: 0, total: 0 };
+    onState();
+    try {
+      if (!thereAt(to)) throw new Problem(503, "The new place isn't there. Check the drive is plugged in.");
+      setUp(to);
+      if (looking) await looking;
+      if (thereAt(from)) while (await copyAll(from, to, moving)); // again until nothing new came in meanwhile
+      else if (place()) throw new Problem(503, "The drive your photos are on now isn't there, so they can't be moved. Plug it in and BooBooHome will carry on.");
+      store.setSetting("photo_place", { root: to, before: place() ? from : null });
+      store.setSetting("photo_move_problem", null);
+      if (!place().before) fs.rmSync(starting, { recursive: true, force: true });
+    } catch (error) {
+      if (!closed) store.setSetting("photo_move_problem", error instanceof Problem ? error.message : "The photos couldn't be moved. They're safe where they were.");
+      if (!closed && !(error instanceof Problem)) console.error("Moving the photos failed:", error);
+    }
+    moving = null;
+    if (closed) return;
+    onState();
+    await lookOnce();
+  }
+  async function copyNow() {
+    const to = choices.copy;
+    if (!to || copying || moving || !place()) return;
+    copying = { done: 0, total: 0 };
+    const last = store.setting("photo_copy") || {};
+    try {
+      if (!thereAt(root())) throw new Problem(503, "The drive your photos are on isn't there.");
+      if (!thereAt(to)) throw new Problem(503, "The second copy's drive isn't there. Plug it in and it'll catch up.");
+      setUp(to);
+      const copied = await copyAll(root(), to, copying);
+      store.setSetting("photo_copy", { root: to, at: Date.now(), day: today(), copied, photos: copying.total, problem: null });
+    } catch (error) {
+      if (!closed) store.setSetting("photo_copy", { ...(samePlace(last.root, to) ? last : { at: 0 }), root: to, day: today(), problem: error instanceof Problem ? error.message : "The second copy didn't finish. It will try again tonight." });
+      if (!closed && !(error instanceof Problem)) console.error("The second copy failed:", error);
+    }
+    copying = null;
+    if (!closed) onState();
+  }
+  /** What was chosen in the server's window. Only an administrator can write that file (installer/windows/tools.ps1). */
+  let choseAt = 0;
+  let triedMove = 0;
+  async function readChoices() {
+    if (!choicesFile || moving) return;
+    const at = await fs.promises.stat(choicesFile).then((s) => s.mtimeMs, () => 0);
+    if (at && at !== choseAt) {
+      try {
+        const c = JSON.parse((await fs.promises.readFile(choicesFile, "utf8")).replace(/^\uFEFF/, ""));
+        choices = { main: typeof c.main === "string" && path.isAbsolute(c.main) ? c.main : null, copy: typeof c.copy === "string" && path.isAbsolute(c.copy) ? c.copy : null };
+        choseAt = at;
+        triedMove = 0;
+      } catch {
+        return; // half written; it will be read again
+      }
+    }
+    if (choices.main && !(place() && samePlace(place().root, choices.main)) && Date.now() - triedMove > 10 * 60000) {
+      triedMove = Date.now();
+      await moveTo(choices.main);
+    }
+    const copy = store.setting("photo_copy") || {};
+    if (choices.copy && (!samePlace(copy.root, choices.copy) || (copy.day !== today() && new Date().getHours() >= 2))) copyNow();
+  }
+
+  /* ---- Starting up ---- */
+  setUp(starting);
+  if (!thereAt(starting)) fs.writeFileSync(path.join(starting, MARK), "BooBooHome keeps photos here.\n");
+  // Photos added before there were folders. The old files stay where they are, in case an update has to be undone.
+  for (const p of store.all("select * from photos")) {
+    const old = path.join(store.dataDir, "photos", `${p.id}.jpg`);
+    if (exists(old)) {
+      const to = freeName(path.join(root(), "Frame"), `Frame photo ${p.id.slice(0, 8)}.jpg`);
+      fs.copyFileSync(old, to);
+      const stat = fs.statSync(to);
+      remember({ id: p.id, folder: "frame", path: relative(to), name: path.basename(to), kind: "photo", bytes: stat.size, modified: Math.round(stat.mtimeMs), taken: p.added_at, addedAt: p.added_at, addedBy: p.added_by });
+    }
+    store.run("delete from photos where id = ?", p.id);
+  }
+  const timers = [setInterval(lookOnce, LOOK_EVERY), setInterval(() => readChoices().catch((e) => console.error("Photo choices:", e.message)), 5000)];
+  timers.forEach((t) => t.unref());
+
+  return {
+    CHUNK, look: lookOnce, readChoices, copyNow, startSending, takePiece, finishSending, setFrame,
+    frame: () => store.all("select id, added_at as addedAt, added_by as addedBy from library where folder = 'frame' and kind = 'photo' order by added_at desc, id"),
+    /** A photo straight to the frame, before a place has been chosen. */
+    addToFrame(data, by) {
+      const to = freeName(path.join(root(), "Frame"), `Frame photo ${today()}.jpg`);
+      fs.writeFileSync(`${to}.part`, data);
+      fs.renameSync(`${to}.part`, to);
+      const stat = fs.statSync(to);
+      const id = remember({ id: crypto.randomUUID(), folder: "frame", path: relative(to), name: path.basename(to), kind: "photo", bytes: stat.size, modified: Math.round(stat.mtimeMs), taken: Date.now(), addedBy: by });
+      onFrame();
+      return id;
+    },
+    async takeOff(id) {
+      const f = get(id);
+      if (f.folder !== "frame") throw new Problem(400, "That one isn't on the frame.");
+      await takeOff(f);
+      onFrame();
+    },
+    list(folder, before) {
+      oneOf(folder, "Which photos", ["work", "personal"]);
+      const [taken, id] = /^\d+_[0-9a-f-]{36}$/.test(before || "") ? before.split("_") : [String(Number.MAX_SAFE_INTEGER), "~"];
+      const rows = store.all(
+        `select l.id, l.kind, l.taken, l.name, l.bytes, l.added_by as addedBy, exists (select 1 from library f where f.folder = 'frame' and f.source = l.id) as onFrame
+         from library l where l.folder = ? and (l.taken < ? or (l.taken = ? and l.id < ?)) order by l.taken desc, l.id desc limit ?`,
+        folder, Number(taken), Number(taken), id, PAGE + 1,
+      );
+      const items = rows.slice(0, PAGE).map((r) => ({ ...r, onFrame: Boolean(r.onFrame) }));
+      return { items, more: rows.length > PAGE ? `${items[PAGE - 1].taken}_${items[PAGE - 1].id}` : null };
+    },
+    /** A picture of it to show: "s" for the grid, "l" for a whole screen. Never holds where it was taken. */
+    async preview(id, size, { frameOnly = false } = {}) {
+      const row = get(id);
+      if (frameOnly && row.folder !== "frame") throw new Problem(404, "That photo isn't there any more.");
+      if (row.kind !== "photo") throw new Problem(404, "There's no picture of that video.");
+      return previews.get(row, full(row.path), size);
+    },
+    original(id) {
+      const row = get(id);
+      const file = full(row.path);
+      if (row.folder === "frame" || !exists(file)) throw new Problem(404, "That photo isn't there just now.");
+      return { file, name: path.basename(row.path), type: TYPES[path.extname(row.path).toLowerCase()], bytes: fs.statSync(file).size };
+    },
+    status() {
+      const p = place();
+      const n = Object.fromEntries(store.all("select folder, count(*) as n from library group by folder").map((r) => [r.folder, r.n]));
+      const copy = store.setting("photo_copy");
+      return {
+        chosen: Boolean(p), root: p ? p.root : null, before: p ? p.before : null, problem: problem || store.setting("photo_move_problem"),
+        room, low: Boolean(p && room && room.free < Math.max(20 * 1024 ** 3, room.total * 0.05)), counts: { work: n.work || 0, personal: n.personal || 0, frame: n.frame || 0 },
+        moving: moving && { done: moving.done, total: moving.total },
+        copy: choices.copy ? { root: choices.copy, at: (samePlace(copy && copy.root, choices.copy) && copy.at) || 0, problem: (samePlace(copy && copy.root, choices.copy) && copy.problem) || null, running: copying && { done: copying.done, total: copying.total } } : null,
+      };
+    },
+    /** For phones: how it's going, without where things are on the server. */
+    summary() {
+      const s = this.status();
+      return { chosen: s.chosen, counts: s.counts, problem: s.problem, low: s.low, moving: s.moving, copyProblem: s.copy ? s.copy.problem : null, hasCopy: Boolean(s.copy) };
+    },
+    settled: async () => { while (looking || copying || moving) await new Promise((r) => setTimeout(r, 10)); },
+    close() {
+      closed = true;
+      timers.forEach(clearInterval);
+      previews.close();
+    },
+  };
+}
+module.exports = { makeLibrary, safeName, takenFrom, kindOf };

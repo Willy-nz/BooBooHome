@@ -12,7 +12,7 @@ const screenPort = Number(process.env.BOOBOOHOME_SCREEN_PORT || 8098);
 
 const store = openStore(dataDir);
 const serving = !process.argv[2];
-const app = makeApp({ store, version, screenPort, requestDir: serving ? process.env.BOOBOOHOME_UPDATE_REQUEST : null, statusDir: serving ? process.env.BOOBOOHOME_UPDATE_STATUS : null });
+const app = makeApp({ store, version, screenPort, requestDir: serving ? process.env.BOOBOOHOME_UPDATE_REQUEST : null, statusDir: serving ? process.env.BOOBOOHOME_UPDATE_STATUS : null, choicesDir: serving ? process.env.BOOBOOHOME_CHOICES : null });
 
 
 /* `node src/main.js reset-login <username>`: a way back in for someone at the server itself. */
@@ -57,6 +57,7 @@ app.weather.poll();
 app.updates.poll();
 app.music.warm();
 app.monitor.poll();
+app.library.look();
 setInterval(() => app.updates.tidy(), 5000).unref();
 app.calendar.tohyee.poll();
 

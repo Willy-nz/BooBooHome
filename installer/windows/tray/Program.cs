@@ -52,6 +52,7 @@ namespace BooBooHome.Tray
                 {
                     window = new MainWindow(new Icon(large), Image.FromStream(Picture("logo.png"))) { Unlock = Unlock, Refreshed = Check };
                     window.Tool = delegate(string action, Action done) { RunTool(action, null, done); };
+                    window.PickFolder = PickFolder;
                     var handle = window.Handle; // so other threads can reach it before it's first shown
                     icon.Icon = new Icon(stream, SystemInformation.SmallIconSize);
                     icon.Text = Title;
@@ -149,6 +150,13 @@ namespace BooBooHome.Tray
             catch (Win32Exception error) { Say("Couldn't open your web browser. Go to " + url + "\r\n\r\n" + error.Message, true); }
         }
 
+        public static void OpenFolder(string folder)
+        {
+            if (!Directory.Exists(folder)) { Say("That folder isn't there just now, or Windows won't let you open it: " + folder, true); return; }
+            try { Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"), "\"" + folder.TrimEnd('\\') + "\"") { UseShellExecute = false }); }
+            catch (Win32Exception error) { Say("Couldn't open it. " + error.Message, true); }
+        }
+
         public static void Say(string message, bool problem)
         {
             MessageBox.Show(message, Title, MessageBoxButtons.OK, problem ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
@@ -176,11 +184,24 @@ namespace BooBooHome.Tray
             }
         }
 
-        private static async void RunToolAsync(string action, string username, string script, string result, Action done)
+        /// <summary>Asks for a folder, then has the tool make the photos folder in it.</summary>
+        private static void PickFolder(string action, string question, Action done)
+        {
+            using (var pick = new FolderBrowserDialog { Description = question, ShowNewFolderButton = true, RootFolder = Environment.SpecialFolder.MyComputer })
+            {
+                if (pick.ShowDialog(window) != DialogResult.OK) { if (done != null) done(); return; }
+                // As base64, so no folder name can be read as anything else by the script.
+                var folder = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(pick.SelectedPath));
+                var me = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+                RunTool(action, null, done, " -Folder " + folder + " -User " + me);
+            }
+        }
+
+        private static async void RunToolAsync(string action, string username, string script, string result, Action done, string more)
         {
             try
             {
-                var arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -Action " + action + " -ResultFile \"" + result + "\"" + (username == null ? "" : " -Username \"" + username + "\"");
+                var arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + script + "\" -Action " + action + " -ResultFile \"" + result + "\"" + (username == null ? "" : " -Username \"" + username + "\"") + more;
                 var powershell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell\\v1.0\\powershell.exe");
                 using (var process = Process.Start(new ProcessStartInfo(powershell, arguments) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden }))
                 {
@@ -213,13 +234,13 @@ namespace BooBooHome.Tray
         }
 
         /// <summary>From the menu this carries on in the background; from a shortcut it waits until it's done.</summary>
-        private static void RunTool(string action, string username, Action done)
+        private static void RunTool(string action, string username, Action done, string more = "")
         {
             if (working) { if (done != null) done(); return; }
             working = true;
             var script = Path.GetFullPath(Path.Combine(Application.StartupPath, "..\\scripts\\tools.ps1"));
             var result = Path.Combine(Path.GetTempPath(), "booboohome-" + Guid.NewGuid().ToString("N") + ".txt");
-            RunToolAsync(action, username, script, result, done);
+            RunToolAsync(action, username, script, result, done, more);
             if (icon != null) return;
             while (working) { Application.DoEvents(); Thread.Sleep(50); }
         }

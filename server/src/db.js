@@ -45,6 +45,17 @@ const MIGRATIONS = [
   `,
   // Links go when the login that made them does.
   "alter table invites add column created_by integer references users(id) on delete cascade;",
+  // What's in the photo folders (library.js). "source" is the photo in Personal or Work that a frame photo is a copy of.
+  `
+  create table library (
+    id text primary key, folder text not null check (folder in ('work','personal','frame')), path text not null collate nocase unique, name text not null,
+    kind text not null check (kind in ('photo','video')), bytes integer not null, modified integer not null, taken integer not null,
+    added_at integer not null, added_by text not null, source text
+  ) strict;
+  create index library_order on library (folder, taken desc, id desc);
+  create index library_bytes on library (bytes);
+  create index library_source on library (source);
+  `,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */

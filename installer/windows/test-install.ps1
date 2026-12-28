@@ -89,6 +89,45 @@ try {
   Install 'update'
   Assert ($icon.WaitForExit(1000)) 'an update closes the old icon'
   Check @('again', $state)
+
+  # Photos: choose a place, send some, copy one in with Windows, move somewhere else, and a second copy on another drive.
+  function Encode([string]$Text) { return [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Text)) }
+  function Wait-For([string]$What, [scriptblock]$Test) { for ($i = 0; $i -lt 90; $i++) { if (& $Test) { Write-Host "ok  $What"; return }; Start-Sleep -Seconds 1 }; Get-Photos | ConvertTo-Json -Depth 5 | Out-Host; throw "FAILED: $What" }
+  function Get-Photos { return (Invoke-RestMethod 'http://localhost:8099/api/window' -Headers @{ 'X-BooBooHome-Window' = '1' }).photos }
+  $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+  $spot = "C:\Our stuff & things (it's 1)"
+  New-Item -ItemType Directory -Force -Path $spot | Out-Null
+  foreach ($no in @('C:\Windows', $env:ProgramFiles, '\\localhost\c$', 'C:\not-there')) { Assert ((Tool @('-Action', 'photos-place', '-Folder', (Encode $no)))[0] -eq 'error') "photos can't go in $no" }
+  $r = Tool @('-Action', 'photos-place', '-Folder', (Encode $spot), '-User', $me)
+  Assert ($r[0] -eq 'ok') "a place for photos can be chosen: $($r -join ' ')"
+  $place = Join-Path $spot 'BooBooHome Photos'
+  $acl = (& icacls.exe $place) -join "`n"
+  Assert ($acl -match 'NT SERVICE\\BooBooHome' -and $acl -notmatch 'BUILTIN\\Users|Everyone|Authenticated Users') 'other programs'' accounts can''t open the photos'
+  Check @('photos', $state, $place)
+  Assert ((Get-ChildItem (Join-Path $place 'Personal') -Recurse -File).Name -contains 'beach.jpg') 'a photo from a phone is an ordinary file in Personal'
+  $works = (Get-Photos).counts.work
+  Copy-Item (Join-Path $root 'server\test\pictures\beach.jpg') (Join-Path $place 'Work\copied in.jpg')
+  Invoke-RestMethod 'http://localhost:8099/api/window/photos-look' -Method Post -Body '{}' -ContentType 'application/json' -Headers @{ 'X-BooBooHome-Window' = '1'; Origin = 'http://localhost:8099' } | Out-Null
+  Assert ((Get-Photos).counts.work -eq $works + 1) 'a photo copied in with Windows shows up'
+  Assert ((Tool @('-Action', 'photos-copy', '-Folder', (Encode 'C:\Users\Public')))[1] -match 'same drive') 'the second copy has to be on another drive'
+  function Count-Pictures([string]$In) { return @(Get-ChildItem -LiteralPath $In -Recurse -File | Where-Object { $_.Extension -in '.jpg', '.heic' }).Count }
+  $all = Count-Pictures $place
+  $r = Tool @('-Action', 'photos-place', '-Folder', (Encode 'C:\Users\Public'), '-User', $me)
+  Wait-For 'moving takes the photos to the new place' { $p = Get-Photos; $p.root -eq 'C:\Users\Public\BooBooHome Photos' -and -not $p.moving }
+  Assert ((Count-Pictures 'C:\Users\Public\BooBooHome Photos') -eq $all) "all $all of them"
+  Assert ((Count-Pictures $place) -eq $all) 'and leaves the old folder alone'
+  # Another drive: a small one, made in a file.
+  $vhd = Join-Path $env:RUNNER_TEMP 'second.vhd'
+  $steps = Join-Path $env:RUNNER_TEMP 'disk.txt'
+  Set-Content $steps "create vdisk file=""$vhd"" maximum=3000 type=expandable`r`nselect vdisk file=""$vhd""`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick label=Second`r`nassign letter=S"
+  & diskpart.exe /s $steps | Out-Host
+  $r = Tool @('-Action', 'photos-copy', '-Folder', (Encode 'S:\'), '-User', $me)
+  Assert ($r[0] -eq 'ok') "a second place can be chosen: $($r -join ' ')"
+  Wait-For 'the second copy is made' { $c = (Get-Photos).copy; $c -and $c.at -gt 0 -and -not $c.running }
+  Assert ((Count-Pictures 'S:\BooBooHome Photos copy') -eq $all) 'with everything in it'
+  Install 'update-with-photos'
+  Wait-For 'the chosen places are kept through an update' { $p = Get-Photos; $p.root -eq 'C:\Users\Public\BooBooHome Photos' -and $p.copy.root -eq 'S:\BooBooHome Photos copy' -and -not $p.problem }
+
   $r = Tool @('-Action', 'restart')
   Assert ($r[0] -eq 'ok') 'Restart BooBooHome works'
   Start-Sleep -Seconds 5

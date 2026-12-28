@@ -13,6 +13,8 @@ Music (0.4.0): the server plays the family's Plex music on their Sonos speakers 
 
 Server page (0.6.0, `src/monitor.js`): looks every minute, and every few seconds while the page is open, at Plex (`/identity`, `/status/sessions`), Tohyee (`/api/health`), Tohyee TV (`http://127.0.0.1:34500/channels.json`) and the computer's CPU and RAM. It only looks; it can't start or stop anything. Admin logins and the linked kitchen screen can see it.
 
+Photos (0.7.0): ordinary files in Work, Personal and Frame folders on a drive the owner picks. See `docs/PHOTOS.md`.
+
 Not built yet: Home Assistant connection, cameras, meals, lists, goals, profiles' details.
 
 Where the rest of this page describes the application or its logins, this decision comes first; it still applies to the Home Assistant part.

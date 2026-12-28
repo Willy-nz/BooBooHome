@@ -14,6 +14,7 @@ $ServiceDir = Join-Path $Root 'service'
 $Temp = Join-Path $Root 'tmp'
 $UpdateRequest = Join-Path $Root 'update-request'
 $UpdateStatus = Join-Path $Root 'update-status'
+$Choices = Join-Path $Root 'choices' # what an administrator chose in the window; the service can read it, not change it
 $Port = 8099
 $ScreenPort = 8098
 $Account = 'NT SERVICE\BooBooHome'
@@ -36,7 +37,7 @@ try {
   # Anyone can make folders in ProgramData, so take it over first, in case someone else made this one.
   Invoke-Checked 'icacls.exe' @($Root, '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q')
   Invoke-Checked 'icacls.exe' @($Root, '/inheritance:r', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', '/Q')
-  New-Item -ItemType Directory -Force -Path $Data, $Logs, $ServiceDir, $Temp, $UpdateRequest, $UpdateStatus | Out-Null
+  New-Item -ItemType Directory -Force -Path $Data, $Logs, $ServiceDir, $Temp, $UpdateRequest, $UpdateStatus, $Choices | Out-Null
   foreach ($child in Get-ChildItem -LiteralPath $Root -Force) {
     $reset = @($child.FullName, '/reset')
     if ($child.PSIsContainer) { $reset += '/T' }
@@ -78,6 +79,7 @@ try {
   <env name="BOOBOOHOME_SCREEN_PORT" value="$ScreenPort"/>
   <env name="BOOBOOHOME_UPDATE_REQUEST" value="$(X $UpdateRequest)"/>
   <env name="BOOBOOHOME_UPDATE_STATUS" value="$(X $UpdateStatus)"/>
+  <env name="BOOBOOHOME_CHOICES" value="$(X $Choices)"/>
   <env name="TEMP" value="$(X $Temp)"/>
   <env name="TMP" value="$(X $Temp)"/>
 </service>
@@ -86,7 +88,7 @@ try {
   $sc = Start-Process -FilePath 'sc.exe' -ArgumentList "config BooBooHome obj= ""$Account""" -Wait -PassThru -NoNewWindow
   if ($sc.ExitCode -ne 0) { throw "Couldn't give the service its own account (sc.exe exit code $($sc.ExitCode))." }
   Invoke-Checked 'icacls.exe' @($Root, '/grant', "$($Account):(RX)", '/Q')
-  foreach ($dir in @($ServiceDir, $UpdateStatus)) { Invoke-Checked 'icacls.exe' @($dir, '/grant', "$($Account):(OI)(CI)RX", '/T', '/Q') }
+  foreach ($dir in @($ServiceDir, $UpdateStatus, $Choices)) { Invoke-Checked 'icacls.exe' @($dir, '/grant', "$($Account):(OI)(CI)RX", '/T', '/Q') }
   foreach ($dir in @($Data, $Logs, $Temp, $UpdateRequest)) { Invoke-Checked 'icacls.exe' @($dir, '/grant', "$($Account):(OI)(CI)M", '/T', '/Q') }
 
   # The kitchen screen's address: this network only, this program only, and nobody can sign in through it.

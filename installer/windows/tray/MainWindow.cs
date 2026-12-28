@@ -20,6 +20,7 @@ namespace BooBooHome.Tray
         private bool known;
         /// <summary>Runs one of the jobs that need an administrator, then calls back.</summary>
         public Action<string, Action> Tool = delegate { };
+        public Action<string, string, Action> PickFolder = delegate { };
         public Action Unlock = delegate { };
         public Action Refreshed = delegate { };
         public bool ReallyClose;
@@ -34,13 +35,13 @@ namespace BooBooHome.Tray
             Font = Theme.Font(9.5f);
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(Theme.S(980), Theme.S(660));
-            MinimumSize = new Size(Theme.S(640), Theme.S(480));
+            MinimumSize = new Size(Theme.S(640), Theme.S(560));
             StartPosition = FormStartPosition.CenterScreen;
             Controls.Add(host);
             Controls.Add(side);
             side.Paint += PaintBrand;
             var y = Theme.S(80);
-            foreach (var item in new[] { "Home|\uE80F|", "Phones|\uE8EA|CONNECT", "Kitchen screen|\uE7F4|", "Updates|\uE72C|KEEP SAFE", "Backups|\uE74E|", "Settings|\uE713|SERVER" })
+            foreach (var item in new[] { "Home|\uE80F|", "Phones|\uE8EA|CONNECT", "Kitchen screen|\uE7F4|", "Photos|\uEB9F|", "Updates|\uE72C|KEEP SAFE", "Backups|\uE74E|", "Settings|\uE713|SERVER" })
             {
                 var parts = item.Split('|');
                 if (parts[2].Length > 0)
@@ -215,6 +216,7 @@ namespace BooBooHome.Tray
             {
                 case "Phones": return Phones();
                 case "Kitchen screen": return Kitchen();
+                case "Photos": return Photos();
                 case "Updates": return Updates();
                 case "Backups": return Backups();
                 case "Settings": return Settings();
@@ -230,6 +232,9 @@ namespace BooBooHome.Tray
             if (info.SetupNeeded) needs.Add(new Beside(new Stack(0, 2, Head("Make the first login"), Soft("Have your phone's authenticator app ready.")), ToolJob("Set up BooBooHome", Look.Main, "setup")));
             else if (info.PublicAddress == null) needs.Add(new Beside(new Stack(0, 2, Head("Phones can't connect yet"), Soft("Turn on phone access to use BooBooHome from your phones.")), new Push("Set up phones", Look.Plain, delegate { Go("Phones"); })));
             if (info.TohyeeProblem != null) needs.Add(new Stack(0, 2, Head("Tohyee's calendar"), Soft(info.TohyeeProblem)));
+            var photos = info.Photos;
+            var worry = photos.Problem ?? (photos.Low ? "The drive your photos are on is nearly full: " + Room(photos.Free) + " left." : photos.CopyProblem);
+            if (worry != null) needs.Add(new Beside(new Stack(0, 2, Head("Photos"), Soft(worry)), new Push("See photos", Look.Plain, delegate { Go("Photos"); })));
             foreach (var item in needs) item.BackColor = Theme.WarnCard;
             CardBox attention = null;
             if (needs.Count > 0)
@@ -281,6 +286,40 @@ namespace BooBooHome.Tray
             };
         }
 
+        private static string Room(double bytes) { return bytes >= 1e12 ? (bytes / 1e12).ToString("0.0") + " TB" : (bytes / 1e9).ToString("0") + " GB"; }
+        private Push Choose(string words, Look look, string action, string question)
+        {
+            Push button = null;
+            button = new Push(words, look, delegate { button.Enabled = false; PickFolder(action, question, delegate { if (!button.IsDisposed) button.Enabled = true; Refreshed(); }); });
+            return button;
+        }
+        private Control[] Photos()
+        {
+            var p = info.Photos;
+            const string where = "Where should photos go? BooBooHome makes its own folder inside the one you pick.";
+            const string second = "Where should the second copy go? Pick a different drive from your photos.";
+            if (!p.Chosen)
+            {
+                return new Control[]
+                {
+                    Title("Photos"), Soft("Keep your photos on this computer, and send them from your phones."),
+                    new CardBox(State(false, p.Moving != null ? "Setting up" : "No place chosen yet"), p.Problem == null ? null : new Words(p.Problem, 9.5f, Theme.Warn), Say("Pick a drive or folder with plenty of room. BooBooHome makes Work, Personal and Frame folders inside it."), new Row(Choose("Choose a place", Look.Main, "photos-place", where))),
+                };
+            }
+            var count = p.Personal.ToString("N0") + " in Personal, " + p.Work.ToString("N0") + " in Work, " + p.Frame.ToString("N0") + " on the frame.";
+            return new Control[]
+            {
+                Title("Photos"), Soft("You can open these folders in Windows and copy photos straight in. They show on your phones within five minutes."),
+                new CardBox(new Words("YOUR PHOTOS", 7.8f, Theme.Quiet), State(p.Problem == null, p.Moving != null ? "Moving, " + p.Moving : p.Problem == null ? count : "Needs a look"), p.Problem == null ? null : new Words(p.Problem, 9.5f, Theme.Warn), new Words(p.Place, 11f, Theme.Lilac),
+                    p.Total > 0 ? (Control)new Words(Room(p.Free) + " free of " + Room(p.Total), 9.5f, p.Low ? Theme.Warn : Theme.Quiet) : null, p.Before == null ? null : Soft("The ones from before are still in " + p.Before + ". Once you've checked the new place, you can delete that folder."),
+                    new Row(new Push("Open the folder", Look.Main, delegate { Program.OpenFolder(p.Place); }), AskJob("Look for new ones", Look.Plain, "photos-look", null), Choose("Move somewhere else", Look.Plain, "photos-place", where))),
+                p.CopyPlace == null
+                    ? new CardBox(Theme.WarnCard, Theme.WarnLine, new Words("SECOND COPY", 7.8f, Theme.Warn), Head("There's only one copy of your photos"), Soft("If that drive broke, they'd be gone. Pick another drive and BooBooHome copies new ones to it every night."), new Row(Choose("Choose a second place", Look.Main, "photos-copy", second)))
+                    : new CardBox(new Words("SECOND COPY", 7.8f, Theme.Quiet), State(p.CopyProblem == null && p.CopiedAt > DateTime.MinValue, p.Copying != null ? "Copying, " + p.Copying : p.CopiedAt == DateTime.MinValue ? "Not copied yet" : "Copied " + Ago(p.CopiedAt)), p.CopyProblem == null ? null : new Words(p.CopyProblem, 9.5f, Theme.Warn), new Words(p.CopyPlace, 11f, Theme.Lilac),
+                        Soft("New photos are copied every night. Ones you delete stay in the copy."), new Row(AskJob("Copy now", Look.Main, "photos-copy", null), Choose("Use a different place", Look.Plain, "photos-copy", second))),
+            };
+        }
+
         private Control[] Updates()
         {
             CardBox card;
@@ -302,7 +341,7 @@ namespace BooBooHome.Tray
             {
                 Title("Backups"), Soft("The calendar, family and logins are backed up every day and kept for two weeks."),
                 new CardBox(new Words("LAST BACKUP", 7.8f, Theme.Quiet), State(info.LastBackup != null, Day(info.LastBackup)), new Row(AskJob("Back up now", Look.Main, "backup", "Backed up."))),
-                new CardBox(Head("Keep a copy somewhere else"), Say("These backups are on this computer, and leave out photos. Keep your original photos, and now and then copy this folder to another drive:"), new Words(@"C:\ProgramData\BooBooHome\data", 10f, Theme.Lilac), Soft("Windows only lets an administrator open it, because your logins are in there.")),
+                new CardBox(Head("Keep a copy somewhere else"), Say("These backups are on this computer, and leave out photos, which have their own second copy (see Photos). Now and then, copy this folder to another drive:"), new Words(@"C:\ProgramData\BooBooHome\data", 10f, Theme.Lilac), Soft("Windows only lets an administrator open it, because your logins are in there.")),
             };
         }
 

@@ -15,7 +15,17 @@ namespace BooBooHome.Tray
         public DateTime StartedAt, ScreenSeenAt, UpdateAt;
         public bool SetupNeeded, TohyeeLinked, UpdateReady;
         public int Screens;
+        public PhotoInfo Photos = new PhotoInfo();
         public bool Updating { get { return UpdateState == "waiting" || UpdateState == "working"; } }
+    }
+
+    internal sealed class PhotoInfo
+    {
+        public bool Chosen, Low;
+        public string Place, Before, Problem, CopyPlace, CopyProblem, Moving, Copying;
+        public double Free, Total;
+        public int Work, Personal, Frame;
+        public DateTime CopiedAt;
     }
 
     internal static class Server
@@ -84,7 +94,26 @@ namespace BooBooHome.Tray
                 Qr = List(all, "qr"), ScreenAddresses = List(all, "screenAddresses") ?? new string[0], StartedAt = Time(all, "startedAt"), ScreenSeenAt = Time(all, "screenSeenAt"), Screens = Convert.ToInt32(all["screens"]),
                 SetupNeeded = (bool)all["setupNeeded"], TohyeeLinked = (bool)all["tohyeeLinked"], Latest = Words(update, "latest"), UpdateReady = (bool)update["ready"], UpdateTrouble = Words(update, "trouble"),
                 UpdateState = progress == null ? null : Words(progress, "state"), UpdateMessage = progress == null ? null : Words(progress, "message"), UpdateAt = progress == null ? DateTime.MinValue : Time(progress, "at"),
+                Photos = ReadPhotos(Get(all, "photos") as Dictionary<string, object>),
             };
+        }
+        private static PhotoInfo ReadPhotos(Dictionary<string, object> all)
+        {
+            var p = new PhotoInfo();
+            if (all == null) return p;
+            var room = Get(all, "room") as Dictionary<string, object>;
+            var counts = (Dictionary<string, object>)all["counts"];
+            var copy = Get(all, "copy") as Dictionary<string, object>;
+            p.Chosen = (bool)all["chosen"]; p.Low = (bool)all["low"]; p.Place = Words(all, "root"); p.Before = Words(all, "before"); p.Problem = Words(all, "problem"); p.Moving = Progress(all, "moving");
+            p.Work = Convert.ToInt32(counts["work"]); p.Personal = Convert.ToInt32(counts["personal"]); p.Frame = Convert.ToInt32(counts["frame"]);
+            if (room != null) { p.Free = Convert.ToDouble(room["free"]); p.Total = Convert.ToDouble(room["total"]); }
+            if (copy != null) { p.CopyPlace = Words(copy, "root"); p.CopyProblem = Words(copy, "problem"); p.CopiedAt = Time(copy, "at"); p.Copying = Progress(copy, "running"); }
+            return p;
+        }
+        private static string Progress(Dictionary<string, object> from, string name)
+        {
+            var at = Get(from, name) as Dictionary<string, object>;
+            return at == null ? null : Convert.ToInt32(at["done"]).ToString("N0") + " of " + Convert.ToInt32(at["total"]).ToString("N0");
         }
         private static object Get(Dictionary<string, object> from, string name) { object value; return from.TryGetValue(name, out value) ? value : null; }
         private static string Words(Dictionary<string, object> from, string name) { return Get(from, name) as string; }

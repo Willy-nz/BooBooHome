@@ -1,0 +1,20 @@
+# Photos
+
+The owner's choice (28 Dec 2026): all the family's photos on their server, not encrypted, as files in three folders.
+
+| Folder | What | Who can open it |
+|---|---|---|
+| `Work` | Business photos and videos | People with a login. Tohyee and its AI, once that part is built |
+| `Personal` | Family | People with a login |
+| `Frame` | Copies of the ones picked for the kitchen screen; the originals are in Personal or Work | The kitchen screen too |
+
+**Family photos never go to an AI.** Only `Work` may ever be shared with Tohyee.
+
+- **Choosing where:** in the server's window, Photos. `tools.ps1` makes `BooBooHome Photos` inside the picked folder, lets only the BooBooHome service, administrators and the person who picked it open it, and writes the choice in `%ProgramData%\BooBooHome\choices`, which the service can read but not change. Picking another place copies everything there, checks each file, then switches. The old folder is left for the owner to delete.
+- **The folders are what's true** (`src/library.js`). The database only remembers what's in them, and looks again every five minutes, so photos copied in, moved or deleted with Windows are noticed. `.booboohome-photos` marks the right drive: without it nothing is taken for deleted.
+- **From phones:** pieces of 2 MB, so a cut-off send carries on. New ones go in a folder for the month they were taken. The same photo is kept once in each folder.
+- **Never lost:** BooBooHome never writes over a photo and never deletes one from Personal or Work. Taking one off the frame first makes sure there's another copy.
+- **Second copy:** on another drive, every night after 2 am and when it's chosen. It adds, and never deletes or overwrites.
+- **To look at:** smaller pictures are made once (`src/previews.js`) and kept in `data/previews`, without where the photo was taken. "Save" gives the original.
+
+Not tried: a real iPhone's photo picker (it may turn HEIC into JPEG and leave out the moving part of a Live Photo), and folders with tens of thousands of photos on a slow drive.

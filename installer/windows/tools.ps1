@@ -1,14 +1,18 @@
 # The jobs on the tray icon's menu that need an administrator. BooBooHomeTray.exe runs this after Windows asks for permission,
 # then shows what ResultFile says: "ok" or "error", a message, and maybe an address to open.
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('setup', 'phones-on', 'phones-off', 'unlock', 'restart')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('setup', 'phones-on', 'phones-off', 'unlock', 'restart', 'photos-place', 'photos-copy')][string]$Action,
   [Parameter(Mandatory = $true)][string]$ResultFile,
-  [string]$Username = ''
+  [string]$Username = '',
+  # For the photo jobs: the chosen folder as base64 (any name can be in it), and who may open the photos in Windows.
+  [string]$Folder = '',
+  [ValidatePattern('^(S-1-[0-9-]+)?$')][string]$User = ''
 )
 $ErrorActionPreference = 'Stop'
 $InstallDir = Split-Path $PSScriptRoot -Parent
 $Data = Join-Path $env:ProgramData 'BooBooHome\data'
 $PublicUrl = Join-Path $Data 'public-url.txt'
+$Choices = Join-Path $env:ProgramData 'BooBooHome\choices' # an administrator writes here; the service can only read it
 $Port = 8099
 $FunnelPort = 8443
 
@@ -27,8 +31,68 @@ function Invoke-Tailscale([string]$Arguments, [int]$Seconds = 30) {
   return @{ Done = $done; Code = $(if ($done) { $p.ExitCode } else { -1 }); Out = $out.Result; All = $out.Result + "`n" + $err.Result }
 }
 
+function Get-Choices {
+  $c = @{ main = $null; copy = $null }
+  $file = Join-Path $Choices 'photos.json'
+  if (Test-Path -LiteralPath $file) { $was = [IO.File]::ReadAllText($file) | ConvertFrom-Json; $c.main = $was.main; $c.copy = $was.copy }
+  return $c
+}
+# Makes the photos folder inside the place that was picked, and lets only BooBooHome, administrators and the person who picked it
+# open it. Other programs' own accounts (Tohyee's too) can't.
+function Set-PhotoFolder([string]$Picked, [string]$Name, [bool]$NeedsPermissions) {
+  if (-not [IO.Path]::IsPathRooted($Picked) -or $Picked.StartsWith('\\')) { throw 'Pick a folder on a drive in this computer, or plugged in to it. Folders on another computer won''t work.' }
+  $Picked = [IO.Path]::GetFullPath($Picked)
+  if (-not (Test-Path -LiteralPath $Picked -PathType Container)) { throw "That folder isn't there: $Picked" }
+  $drive = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($Picked))
+  if ($drive.DriveType -notin 'Fixed', 'Removable') { throw 'Pick a folder on a drive in this computer, or plugged in to it. A network drive won''t work.' }
+  foreach ($no in @($env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:ProgramData)) {
+    if ($no -and "$($Picked.TrimEnd('\'))\".StartsWith("$no\", [StringComparison]::OrdinalIgnoreCase)) { throw 'That folder belongs to Windows or a program. Pick another one.' }
+  }
+  $folder = if ((Split-Path $Picked -Leaf) -eq $Name) { $Picked } else { Join-Path $Picked $Name }
+  $mark = Join-Path $folder '.booboohome-photos'
+  if (Test-Path -LiteralPath $folder) {
+    if ([IO.File]::GetAttributes($folder) -band [IO.FileAttributes]::ReparsePoint) { throw 'That folder is a link to somewhere else. Pick the real one.' }
+    if (-not (Test-Path -LiteralPath $mark) -and @(Get-ChildItem -LiteralPath $folder -Force).Count) { throw "There's already a folder called $Name there with other things in it. Pick another place." }
+  } else { New-Item -ItemType Directory -Path $folder | Out-Null }
+  if ($drive.DriveFormat -in 'NTFS', 'ReFS') {
+    $grants = @('*S-1-5-32-544:(OI)(CI)F', '*S-1-5-18:(OI)(CI)F', 'NT SERVICE\BooBooHome:(OI)(CI)M')
+    if ($User) { $grants += "*$($User):(OI)(CI)M" }
+    $said = & icacls.exe $folder '/inheritance:r' '/grant:r' @grants '/Q' 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "Windows couldn't give BooBooHome that folder. It said: $said" }
+  } elseif ($NeedsPermissions) { throw "That drive is set up as $($drive.DriveFormat), which can't keep photos private on this computer. Pick a drive that's NTFS." }
+  if (-not (Test-Path -LiteralPath $mark)) { [IO.File]::WriteAllText($mark, "BooBooHome keeps photos here.`r`n") }
+  return $folder
+}
+function Save-Choices($Choice) {
+  $file = Join-Path $Choices 'photos.json'
+  [IO.File]::WriteAllText("$file.new", (ConvertTo-Json @{ main = $Choice.main; copy = $Choice.copy }))
+  if (Test-Path -LiteralPath $file) { [IO.File]::Delete($file) }
+  [IO.File]::Move("$file.new", $file)
+}
+function Test-Inside([string]$A, [string]$B) { return "$A\".StartsWith("$B\", [StringComparison]::OrdinalIgnoreCase) }
+
 try {
   switch ($Action) {
+    'photos-place' {
+      $choice = Get-Choices
+      $folder = Set-PhotoFolder ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Folder))) 'BooBooHome Photos' $true
+      if ($choice.copy -and ((Test-Inside $folder $choice.copy) -or (Test-Inside $choice.copy $folder))) { throw 'That''s where the second copy goes. Pick somewhere else.' }
+      $had = $choice.main
+      $choice.main = $folder
+      Save-Choices $choice
+      if ($had -and $had -ne $folder) { Say 'ok' "Photos will go in $folder`r`n`r`nThe ones you have are being copied there now. The Photos page says when it's done." }
+      else { Say 'ok' "Photos go in $folder`r`n`r`nIt has a Work, a Personal and a Frame folder inside." }
+    }
+    'photos-copy' {
+      $choice = Get-Choices
+      if (-not $choice.main) { throw 'Choose where photos go first.' }
+      $picked = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Folder))
+      if ([IO.Path]::GetPathRoot($picked) -eq [IO.Path]::GetPathRoot($choice.main)) { throw 'That''s on the same drive as your photos, so if it broke you''d lose both. Pick a different drive.' }
+      $folder = Set-PhotoFolder $picked 'BooBooHome Photos copy' $false
+      $choice.copy = $folder
+      Save-Choices $choice
+      Say 'ok' "The second copy goes in $folder`r`n`r`nThe first one starts now, then new photos are copied every night."
+    }
     'setup' {
       $file = Join-Path $Data 'setup-link.txt'
       if (Test-Path $file) { Say 'ok' '' ((Get-Content $file -TotalCount 1).Trim()) }
