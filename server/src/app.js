@@ -130,6 +130,18 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       if (!c.remembered) c.setKnown(auth.knownDevice());
       return { ok: true };
     }],
+    "POST /api/sign-in/start": ["anyone", async (c) => {
+      needMain(c);
+      auth.limitAddress(c.address, c.known);
+      return { ticket: await auth.startSignIn(c.body, c.known) };
+    }],
+    "POST /api/sign-in/finish": ["anyone", async (c) => {
+      needMain(c);
+      auth.limitAddress(c.address, c.known);
+      c.setCookie(await auth.finishSignIn(c.body, c.device));
+      if (!c.remembered) c.setKnown(auth.knownDevice());
+      return { ok: true };
+    }],
     "POST /api/sign-out": ["signed", (c) => {
       auth.signOut(c.token);
       dropClients((client) => client.key === c.key);

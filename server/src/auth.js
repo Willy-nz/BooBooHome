@@ -7,6 +7,7 @@ const scrypt = promisify(crypto.scrypt);
 const COST = { N: 2 ** 15, r: 8, p: 1, maxmem: 128 * 2 ** 20 };
 const MIN_PASSWORD = 10;
 const SESSION_DAYS = 60;
+const HALFWAY_MINUTES = 10;
 const DAY = 86400000;
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
@@ -77,6 +78,7 @@ const tidyBackupCode = (input) => String(input || "").toLowerCase().replace(/[^a
 function makeAuth(store) {
   const perAddress = new Limiter(20, 60000);
   const wrongCodes = new Limiter(10, 15 * 60000);
+  const halfway = new Map(); // ticket hash -> { userId, passwordHash, until }: password right, code still to come
 
   const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, theme: u.theme });
   const hasUsers = () => Boolean(store.get("select 1 as x from users limit 1"));
@@ -108,6 +110,31 @@ function makeAuth(store) {
   function limitAddress(address, known = false) {
     // A known device is counted apart, so a stranger behind the same address can't use up its tries.
     if (!perAddress.take(`${known ? "known " : ""}${address}`)) throw new Problem(429, "Too many tries. Wait a minute, then try again.");
+  }
+
+  async function checkPassword(username, password, known) {
+    const user = typeof username === "string" && username.length <= 60 ? store.get("select * from users where username = ?", username.trim()) : null;
+    const right = await passwordMatches(password, user ? user.password_hash : DUMMY, known);
+    return user && right ? user : null;
+  }
+  /** Checks a 6-digit code or a backup code, each good once, and signs in. */
+  function checkCode(user, code, device, wrong) {
+    const key = `user-${user.id}`;
+    if (wrongCodes.spent(key)) throw new Problem(429, "Too many wrong codes. Wait 15 minutes, then try again.");
+    const fresh = store.get("select totp_secret, totp_last_step from users where id = ?", user.id);
+    const step = totpStep(store.unseal(fresh.totp_secret), code, fresh.totp_last_step);
+    if (step) {
+      store.run("update users set totp_last_step = ? where id = ?", step, user.id);
+    } else {
+      const backup = tidyBackupCode(code);
+      const used = backup.length === 10 && store.run("update backup_codes set used_at = ? where user_id = ? and code_hash = ? and used_at is null", wallClock(), user.id, sha256(backup)).changes;
+      if (!used) {
+        wrongCodes.take(key);
+        throw wrong;
+      }
+    }
+    wrongCodes.clear(key);
+    return startSession(user.id, device);
   }
 
   return {
@@ -171,27 +198,35 @@ function makeAuth(store) {
       return want.length === got.length && crypto.timingSafeEqual(want, got);
     },
 
+    /** The first page: username and password. The ticket it gives is only good for the second page, and signs nobody in by itself. */
+    async startSignIn({ username, password }, known = false) {
+      const user = await checkPassword(username, password, known);
+      if (!user) throw new Problem(401, "That username or password isn't right.");
+      for (const [k, t] of halfway) if (t.until < Date.now()) halfway.delete(k);
+      if (halfway.size >= 500) halfway.delete(halfway.keys().next().value);
+      const ticket = newToken();
+      halfway.set(sha256(ticket), { userId: user.id, passwordHash: user.password_hash, until: Date.now() + HALFWAY_MINUTES * 60000 });
+      return ticket;
+    },
+    /** The second page: the code, with the ticket from the first. */
+    async finishSignIn({ ticket, code }, device) {
+      const at = typeof ticket === "string" && ticket.length < 100 ? sha256(ticket) : "";
+      const t = halfway.get(at);
+      const user = t && t.until > Date.now() ? store.get("select * from users where id = ?", t.userId) : null;
+      if (!user || user.password_hash !== t.passwordHash) {
+        halfway.delete(at);
+        throw new Problem(401, "That took a while, so start again with your username and password.", "start_again");
+      }
+      const session = checkCode(user, code, device, new Problem(401, "That number isn't right. Try the newest one in your authenticator app.", "wrong_code"));
+      halfway.delete(at);
+      return session;
+    },
+    /** Both at once. */
     async signIn({ username, password, code }, device, known = false) {
       const wrong = new Problem(401, "That username, password or code isn't right.");
-      const user = typeof username === "string" && username.length <= 60 ? store.get("select * from users where username = ?", username.trim()) : null;
-      const right = await passwordMatches(password, user ? user.password_hash : DUMMY, known);
-      if (!user || !right) throw wrong;
-      const key = `user-${user.id}`;
-      if (wrongCodes.spent(key)) throw new Problem(429, "Too many wrong codes. Wait 15 minutes, then try again.");
-      const fresh = store.get("select totp_secret, totp_last_step from users where id = ?", user.id);
-      const step = totpStep(store.unseal(fresh.totp_secret), code, fresh.totp_last_step);
-      if (step) {
-        store.run("update users set totp_last_step = ? where id = ?", step, user.id);
-      } else {
-        const backup = tidyBackupCode(code);
-        const used = backup.length === 10 && store.run("update backup_codes set used_at = ? where user_id = ? and code_hash = ? and used_at is null", wallClock(), user.id, sha256(backup)).changes;
-        if (!used) {
-          wrongCodes.take(key);
-          throw wrong;
-        }
-      }
-      wrongCodes.clear(key);
-      return startSession(user.id, device);
+      const user = await checkPassword(username, password, known);
+      if (!user) throw wrong;
+      return checkCode(user, code, device, wrong);
     },
 
     /** The person a session cookie belongs to, or null. */

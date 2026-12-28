@@ -1154,12 +1154,42 @@
   }
   function signInPage() {
     if (S.state.setupNeeded) return gate(h("h1", { class: "t" }, "BooBooHome"), h("p", {}, "It isn't set up yet. On the server, open “Set up BooBooHome” from the Start menu."));
+    const half = halfSignedIn();
+    if (half) return codePage(half);
     const username = h("input", { type: "text", required: true, autocomplete: "username", autocapitalize: "none", spellcheck: "false" });
     const password = h("input", { type: "password", required: true, autocomplete: "current-password" });
-    const code = h("input", { type: "text", required: true, autocomplete: "one-time-code", inputmode: "text", maxlength: 14, autocapitalize: "none" });
-    gate(h("h1", { class: "t" }, "BooBooHome"), h("form", { class: "col", onsubmit: doing(async function () { await api("POST", "/api/sign-in", { username: username.value, password: password.value, code: code.value }); await load(); }) },
-      field("Username", username), field("Password", password), field("6-digit code from your authenticator app", code), h("button", { type: "submit", class: "btn wide" }, "Sign in")),
-    h("p", { class: "small q" }, "Lost your phone? Type one of your backup codes in the code box instead."));
+    gate(h("h1", { class: "t" }, "BooBooHome"), h("form", { class: "col", onsubmit: doing(async function () { const r = await api("POST", "/api/sign-in/start", { username: username.value, password: password.value }); halfSignedIn(r.ticket); codePage(r.ticket); }) },
+      field("Username", username), field("Password", password), h("button", { type: "submit", class: "btn wide" }, "Next")));
+  }
+  /** Keeps the place between the two pages, as phones often reload a page after a trip to the authenticator app. Never the password. */
+  let halfTicket = null;
+  function halfSignedIn(ticket) {
+    try {
+      if (ticket === undefined) { const t = JSON.parse(sessionStorage.getItem("booboo-half")); return t && t.until > Date.now() ? t.ticket : null; }
+      if (ticket) sessionStorage.setItem("booboo-half", JSON.stringify({ ticket: ticket, until: Date.now() + 9 * 60000 })); else sessionStorage.removeItem("booboo-half");
+    } catch (e) { if (ticket === undefined) return halfTicket; }
+    halfTicket = ticket || null;
+    return halfTicket;
+  }
+  function codePage(ticket, backup) {
+    toastBox.className = ""; // an earlier "isn't right" is about the page before
+    const code = backup ? h("input", { type: "text", required: true, autocomplete: "off", autocapitalize: "none", spellcheck: "false", maxlength: 14 }) : h("input", { type: "text", required: true, class: "digits", autocomplete: "one-time-code", inputmode: "numeric", maxlength: 9 });
+    const restart = function () { halfSignedIn(null); signInPage(); };
+    const send = doing(async function () {
+      try { await api("POST", "/api/sign-in/finish", { ticket: ticket, code: code.value }); } catch (e) {
+        code.value = "";
+        if (e.code === "start_again") restart(); else code.focus();
+        throw e;
+      }
+      halfSignedIn(null);
+      await load();
+    });
+    const form = h("form", { class: "col", onsubmit: send }, field(backup ? "Backup code" : "6-digit number", code), h("button", { type: "submit", class: "btn wide" }, "Sign in"));
+    // The sixth digit sends it, typed or pasted.
+    if (!backup) code.addEventListener("input", function () { if (code.value.replace(/\D/g, "").length === 6) send({ currentTarget: form }); });
+    gate(h("h1", { class: "t" }, backup ? "Use a backup code" : "Now the number"), h("p", {}, backup ? "One of the ten you saved when you made your login. Each works once." : "Open your authenticator app and type the number for BooBooHome. No rush: this page waits."), form,
+      button("btn2 wide", backup ? "Use the number instead" : "Lost your phone? Use a backup code", function () { codePage(ticket, !backup); }), button("btn2 wide", "Start again", restart));
+    code.focus();
   }
   async function joinPage(token) {
     let invite;
