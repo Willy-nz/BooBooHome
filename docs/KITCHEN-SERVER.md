@@ -11,6 +11,7 @@ The program that runs on the Windows server and shows the family's calendar, pho
 5. **The kitchen screen:** in BooBooHome, More, then Kitchen screen. Open the address it shows in the screen's web browser, and type the code from the screen into your phone.
 6. **Tohyee's calendar:** in Tohyee, Shared calendar, then Screens, make a "Look and change" key. In BooBooHome, More, then Tohyee calendar, paste it in.
    **Tohyee's reports:** make and share a report in Tohyee's Analytics as usual. In BooBooHome, More, then Tohyee reports, press Link, sign in to Tohyee once, and tick what to show. It needs a Tohyee that lets other apps read reports, with its https address on. Dollar amounts stay off the kitchen screen, and off logins that aren't admins, unless an admin turns them on.
+   **Heat pumps:** needs a TP-Link Tapo H110 infrared hub in the same room as the heat pump. In the Tapo app, add the hub, add the heat pump as an air conditioner and turn it on and off once, then turn on Me, Third-Party Services, Third-Party Compatibility. In BooBooHome, More, then Tapo hub, and sign in with the Tapo login. Each heat pump can follow the weather: how cold or hot it is outside, what to heat or cool to, and between which times.
 
 **To update:** press **Update now**, either in the server's window (Updates) on the kitchen screen's Home page when there's a new version, or on your phone under More, then About the server (admin logins only). It backs up first, is away for a minute or two, and puts the old version back if the new one doesn't start. Running a newer installer over the top works too. (Version 0.2.0 has no button: run the installer once to get past it.)
 
@@ -34,6 +35,7 @@ BooBooHome starts with the computer. Its icon sits by the clock once someone sig
 - The photo frame itself, its browser and its touch.
 - A real Tailscale: the build machine doesn't have one. The commands follow the ones Tohyee uses.
 - A real Tohyee: the link is tested against a stand-in written from Tohyee's code.
+- A real Tapo hub: the link is tested against a stand-in that python-kasa, the library most people use for Tapo devices, accepts. Some Tapo firmware is reported to refuse other apps even with Third-Party Compatibility on.
 
 ## Working on it
 

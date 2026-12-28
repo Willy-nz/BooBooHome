@@ -293,4 +293,4 @@ function makeSonos({ fetch, look = null, port = 1400 }) {
     },
   };
 }
-module.exports = { makeSonos, sourceOf };
+module.exports = { makeSonos, sourceOf, isHome, homeCards };

@@ -16,6 +16,7 @@ const { makeLibrary } = require("./library");
 const { makeUpdates } = require("./updates");
 const { makeMusic } = require("./music");
 const { makeMonitor } = require("./monitor");
+const { makeHeat } = require("./heat");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
@@ -54,7 +55,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs }) {
   const auth = makeAuth(store);
   const startedAt = Date.now();
   const live = new Set();
@@ -70,6 +71,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const library = makeLibrary(store, { choicesDir, onFrame: () => tell("photos"), onState: () => tell("state") });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
   const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
+  const heat = makeHeat(store, { fetch, find: findHubs, onChange: () => tell("heat") });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
   const pairing = new Map(); // secret hash -> { code, until, token }
@@ -104,8 +106,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
 
@@ -284,6 +286,32 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
     "DELETE /api/reports": ["admin", async () => {
       await reports.unlink();
+      tell("state");
+      return { ok: true };
+    }],
+
+    /* Heat pumps. Anyone in the family can press the buttons; the rules for following the weather are for admins. */
+    "GET /api/heat": ["family", () => heat.view()],
+    "POST /api/heat": ["family", async (c) => {
+      await heat.set(c.body);
+      return heat.view();
+    }],
+    "POST /api/heat/auto": ["family", async (c) => {
+      await heat.auto({ id: c.body.id, on: c.body.on });
+      return heat.view();
+    }],
+    "PUT /api/heat/rule": ["admin", async (c) => {
+      await heat.auto({ id: c.body.id, on: true, rule: c.body.rule || {} });
+      return heat.view();
+    }],
+    "POST /api/heat/find": ["admin", async () => ({ hubs: (await heat.find()).map((x) => ({ address: x.address, model: x.model, ready: x.ready })) })],
+    "POST /api/heat/link": ["admin", async (c) => {
+      const r = await heat.link(c.body);
+      tell("state");
+      return r;
+    }],
+    "DELETE /api/heat": ["admin", () => {
+      heat.unlink();
       tell("state");
       return { ok: true };
     }],
@@ -603,6 +631,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       if (live.size) reports.poll();
     }, 25000),
     setInterval(() => weather.poll(), 5 * 60000),
+    setInterval(() => heat.tick().catch((error) => console.log(`Heat pumps: ${error.message}`)), 60000),
     setInterval(() => updates.poll(), 30 * 60000),
   ];
   for (const t of timers) t.unref();
@@ -612,6 +641,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     calendar,
     reports,
     weather,
+    heat,
     updates,
     monitor,
     library,

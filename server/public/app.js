@@ -156,6 +156,7 @@
     }
     if (!S.start) S.start = today();
     if (S.page === "business" && !hasBusiness()) S.page = "";
+    if (S.page === "heat" && !state.heat.linked) S.page = "";
     if (!S.page) S.page = atScreen() ? "photo" : "today";
     await Promise.all([loadEvents(), loadWeather(), loadPhotos()]);
     startLive();
@@ -200,6 +201,11 @@
         S.reportsAt = Date.now();
         await loadReports();
         if (S.page !== "business") return;
+      }
+      else if (e.data === "heat") {
+        if (S.page !== "heat" || over.firstChild) { T.at = 0; return; }
+        await loadHeat();
+        return;
       }
       else if (e.data === "music") {
         if (!S.state.music.speakers) return load();
@@ -253,6 +259,7 @@
     window.scrollTo(0, 0);
     draw();
     if (page === "server") loadMonitor();
+    if (page === "heat") loadHeat();
     if (page === "music") { loadNow().then(function () { drawMusic(); }); if (S.state.music.plex.linked) loadList(); }
   }
 
@@ -757,11 +764,115 @@
   }
   setInterval(function () { if (S.page === "server" && mayMonitor() && !document.hidden && Date.now() - V.at > 4500) loadMonitor(); }, 1000);
 
+  /* ---- Heat pumps ---- */
+  const T = { now: null, at: 0, problem: "" };
+  async function loadHeat() {
+    const was = JSON.stringify([T.now, T.problem]);
+    T.at = Date.now();
+    try { T.now = await api("GET", "/api/heat"); T.problem = ""; } catch (e) { note(e); T.problem = e.message; }
+    if (S.page === "heat" && !over.firstChild && !T.wait && JSON.stringify([T.now, T.problem]) !== was) draw();
+  }
+  setInterval(function () { if (S.page === "heat" && !document.hidden && Date.now() - T.at > 30000) loadHeat(); }, 1000);
+  function sendHeat(where, body) {
+    return doing(async function () { T.now = await api("POST", where, body); T.at = Date.now(); draw(); });
+  }
+  function heatBody() {
+    const now = T.now;
+    if (!now) return h("p", { class: "q" }, T.problem || "Asking the hub…");
+    return h("div", { class: "heat" },
+      T.problem || now.problem ? h("p", { class: "warn" }, T.problem || now.problem) : null,
+      now.pumps.length ? now.pumps.map(function (p) { return pumpCard(p, now); }) : h("section", { class: "card" }, h("p", {}, now.problem ? "Nothing to show yet." : "Add your heat pump to the hub in the Tapo app, as an air conditioner. Then it shows here.")),
+      h("p", { class: "small q" }, "The hub can't hear back from a heat pump, so this shows what it was last told. The heat pump's own remote still works."));
+  }
+  function pumpCard(p, now) {
+    const s = p.state;
+    if (!s) return h("section", { class: "card col" }, bigger(p.name, 1.5), h("p", {}, "Turn it on and off once in the Tapo app, so the hub knows how it works. Then come back."));
+    // Several taps on warmer or cooler send once, when the tapping stops.
+    const nudge = function (by) {
+      return function () {
+        const to = Math.min(30, Math.max(16, (T.wait && T.wait.id === p.id ? T.wait.temp : s.temp) + by));
+        if (T.wait) clearTimeout(T.wait.timer);
+        shown.textContent = to + "°";
+        T.wait = { id: p.id, temp: to, timer: setTimeout(async function () {
+          T.wait = null;
+          try { T.now = await api("POST", "/api/heat", { id: p.id, temp: to }); } catch (e) { note(e); toast(e.message); }
+          if (S.page === "heat" && !over.firstChild) draw();
+        }, 900) };
+      };
+    };
+    const shown = h("span", { class: "t hot", "aria-live": "polite" }, s.temp + "°");
+    const pick = function (label, on, change) { return button("chip", label, sendHeat("/api/heat", Object.assign({ id: p.id }, change)), { "aria-pressed": on ? "true" : "false" }); };
+    return h("section", { class: "card col" },
+      h("div", { class: "row" }, h("div", { class: "grow" }, bigger(p.name, 1.5), h("p", { class: "q" }, s.on ? "On, " + (s.mode === "cool" ? "cooling" : s.mode === "heat" ? "heating" : "running") : "Off")),
+        button(s.on ? "btn2 power" : "btn power", s.on ? "Turn off" : "Turn on", sendHeat("/api/heat", { id: p.id, on: !s.on }))),
+      s.on ? h("div", { class: "row temps" }, button("btn2 round", "−", nudge(-1), { "aria-label": "Cooler" }), shown, button("btn2 round", "+", nudge(1), { "aria-label": "Warmer" })) : null,
+      s.on ? h("div", { class: "chips" }, pick("Heat", s.mode === "heat", { mode: "heat" }), pick("Cool", s.mode === "cool", { mode: "cool" }), pick("Fan auto", s.fan === "auto", { fan: "auto" }), pick("Fan low", s.fan === "low", { fan: "low" }), pick("Fan high", s.fan === "high", { fan: "high" })) : null,
+      h("div", { class: "auto col" },
+        h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, "Follow the weather"), h("p", { class: "small q" }, now.outside === null ? (now.town ? "Waiting for the weather" : "Pick your town first, under More") : now.outside + "° outside now")),
+          button(p.auto.on ? "btn2" : "btn", p.auto.on ? "Stop" : "Start", sendHeat("/api/heat/auto", { id: p.id, on: !p.auto.on }))),
+        h("p", { class: "small" }, ruleWords(p.auto)),
+        p.held ? h("p", { class: "small" }, "Changed by hand, so the weather is leaving it alone until " + sayTime(p.auto.from) + ".") : null,
+        S.state.me && S.state.me.role === "admin" ? h("div", {}, button("btn2", "Change this", function () { ruleSheet(p); })) : null),
+      p.log.length ? h("details", {}, h("summary", {}, "What it's done"), p.log.map(function (x) { return h("p", { class: "small q" }, agoWords(x.at) + ": " + x.words); })) : null);
+  }
+  function ruleWords(a) {
+    const parts = [];
+    if (a.heat.on) parts.push("heats to " + a.heat.to + "° when it's " + a.heat.below + "° or colder outside, and goes off at " + (a.heat.below + 2) + "°");
+    if (a.cool.on) parts.push("cools to " + a.cool.to + "° when it's " + a.cool.above + "° or hotter, and goes off at " + (a.cool.above - 2) + "°");
+    const words = parts.join(". It ");
+    return "Between " + sayTime(a.from) + " and " + sayTime(a.until) + " it " + words + ".";
+  }
+  function ruleSheet(p) {
+    const a = p.auto;
+    const number = function (value, from, to) { return h("select", {}, Array.from({ length: to - from + 1 }, function (_, i) { return h("option", { value: from + i, selected: from + i === value }, from + i + "°"); })); };
+    const heatOn = h("input", { type: "checkbox", checked: a.heat.on });
+    const coolOn = h("input", { type: "checkbox", checked: a.cool.on });
+    const below = number(a.heat.below, -10, 25), warm = number(a.heat.to, 16, 30), above = number(a.cool.above, 15, 40), cold = number(a.cool.to, 16, 30);
+    const from = h("input", { type: "time", value: a.from, required: true }), until = h("input", { type: "time", value: a.until, required: true });
+    sheet("Follow the weather", h("p", { class: "q" }, p.name),
+      h("section", { class: "card col" }, h("label", { class: "tick link row" }, heatOn, h("span", { class: "grow" }, "Heat when it's cold")), h("div", { class: "pair" }, field("This cold outside", below), field("Heat to", warm))),
+      h("section", { class: "card col" }, h("label", { class: "tick link row" }, coolOn, h("span", { class: "grow" }, "Cool when it's hot")), h("div", { class: "pair" }, field("This hot outside", above), field("Cool to", cold))),
+      h("div", { class: "pair" }, field("Only from", from), field("Until", until)),
+      button("btn wide", "Save and start", doing(async function () {
+        T.now = await api("PUT", "/api/heat/rule", { id: p.id, rule: { heat: { on: heatOn.checked, below: +below.value, to: +warm.value }, cool: { on: coolOn.checked, above: +above.value, to: +cold.value }, from: from.value, until: until.value } });
+        closeSheet();
+        draw();
+        toast("Saved.");
+      })),
+      h("p", { class: "small q" }, "It goes off again 2 degrees the other side, so it doesn't flick on and off. If you change the heat pump yourself, it's left alone until the next day's start."));
+  }
+  function hubSheet() {
+    if (S.state.heat.linked) {
+      return void sheet("Tapo hub", h("p", {}, "Linked. Your heat pumps are under Heat pumps."), button("btn wide", "Heat pumps", function () { closeSheet(); go("heat"); }),
+        button("btn2 wide", "Unlink", confirming("Tap again to unlink", async function () { await api("DELETE", "/api/heat"); closeSheet(); T.now = null; await load(); })));
+    }
+    const address = h("input", { type: "text", inputmode: "decimal", required: true, autocomplete: "off", placeholder: "192.168.1.50" });
+    const email = h("input", { type: "email", required: true, autocomplete: "off" });
+    const password = h("input", { type: "password", required: true, autocomplete: "off" });
+    const found = h("p", { class: "small q", "aria-live": "polite" }, "Looking for the hub…");
+    sheet("Tapo hub", h("p", {}, "First, in the Tapo app: add the hub, add your heat pump to it as an air conditioner, and turn it on and off once. Then, under Me, Third-Party Services, turn on Third-Party Compatibility."),
+      h("form", { class: "col", onsubmit: doing(async function () {
+        const r = await api("POST", "/api/heat/link", { address: address.value, email: email.value, password: password.value });
+        closeSheet();
+        T.now = null;
+        await load();
+        go("heat");
+        toast(r.pumps ? "Linked." : "Linked. No heat pumps on it yet.");
+      }) }, found, field("The hub's address", address), field("Tapo email", email), field("Tapo password", password), h("button", { type: "submit", class: "btn wide" }, "Link")),
+      h("p", { class: "small q" }, "BooBooHome talks to the hub over your own Wi-Fi. It doesn't keep your password, only a scrambled form of it, locked away."));
+    api("POST", "/api/heat/find", {}).then(function (r) {
+      const x = r.hubs[0];
+      found.textContent = !x ? "Couldn't find it by itself. The address is in the Tapo app, in the hub's settings, under Device Info." : x.ready ? "Found it." : "Found it, but it's only listening to the Tapo app. Turn on Third-Party Compatibility, wait a minute, then link.";
+      if (x && !address.value) address.value = x.address;
+    }).catch(function (e) { found.textContent = e.message; });
+  }
+
   /* ---- The kitchen screen ---- */
   function knav() {
     const items = [["photo", "Photos"], ["home", "Home"], ["week", "Week"]];
     if (musicOn()) items.push(["music", "Music"]);
     if (hasBusiness()) items.push(["business", shortName(businessName())]);
+    if (S.state.heat.linked) items.push(["heat", "Heat"]);
     items.push(["server", S.state.stopped && S.state.stopped.length ? [h("i", { class: "light down" }), " Server"] : "Server"]);
     return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
@@ -856,6 +967,7 @@
     },
     server: function () { return kpage("Server", serverBody(), null); },
     music: function () { return kpage("Music", musicBody(), null); },
+    heat: function () { return kpage("Heat pumps", heatBody(), null); },
     business: function () { return kpage(businessName(), businessCards(), null); },
   };
   function sized(node, width) { node.style.width = width; return node; }
@@ -986,6 +1098,7 @@
     photos: photosPage,
     server: function () { return ppage("Server", button("btn2", "Back", function () { go("more"); }), serverBody()); },
     music: function () { return ppage("Music", null, musicBody()); },
+    heat: function () { return ppage("Heat pumps", button("btn2", "Back", function () { go("more"); }), heatBody()); },
     more: function () {
       const admin = S.state.me.role === "admin";
       const item = function (name, about, act) { return button("link", [h("span", { class: "grow" }, name, about ? h("span", { class: "q small" }, h("br"), about) : null), h("span", { "aria-hidden": "true" }, "›")], act); };
@@ -998,7 +1111,9 @@
           item("Weather", s.household.place || "Pick your town", placeSheet),
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
           item("Tohyee reports", s.reports.linked ? s.reports.picked + " picked" : "Show a report from Analytics", doing(reportsSheet)),
-          item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet)) : null,
+          item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet),
+          item("Tapo hub", s.heat.linked ? "Linked, for the heat pumps" : "Turn heat pumps on and off", hubSheet)) : null,
+        s.heat.linked ? h("section", { class: "card" }, item("Heat pumps", "On, off, and following the weather", function () { go("heat"); })) : null,
         hasBusiness() ? h("section", { class: "card" }, item(shortName(businessName()), s.reports.picked ? "Reports, orders and jobs" : "Orders and jobs", function () { go("business"); })) : null,
         h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("Server", s.stopped && s.stopped.length ? s.stopped.join(" and ") + (s.stopped.length > 1 ? " have" : " has") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }) : null, admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),
