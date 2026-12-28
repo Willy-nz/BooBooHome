@@ -5,7 +5,8 @@ const http = require("node:http");
 const { start } = require("./helpers");
 const { sonos, plex } = require("./pretend-music");
 const { suits } = require("../src/plex");
-const { sourceOf } = require("../src/sonos");
+const { sourceOf, onAir, webPicture } = require("../src/sonos");
+const { readSpotify } = require("../src/music");
 
 async function house(t, { link = true, names = ["Kitchen", "Lounge", "Bedroom"] } = {}) {
   const speakers = await sonos(names);
@@ -215,4 +216,103 @@ test("which files Sonos plays as they are", () => {
   assert.equal(m("flac", "flac", {}, { audioChannels: 6 }), false);
   assert.equal(m("dsf", "dsd"), false);
   assert.equal(sourceOf("x-rincon-mp3radio://a.example/x"), "Radio");
+});
+
+const about = (title, kind) => `<DIDL-Lite><item id="1"><dc:title>${title}</dc:title><upnp:class>${kind}</upnp:class><desc>SA_RINCON1</desc></item></DIDL-Lite>`;
+const FAVOURITES = [
+  { title: "Made Up FM", from: "iHeartRadio Station", uri: "x-sonosapi-stream:live%3a1?sid=6&flags=32", about: about("Made Up FM", "object.item.audioItem.audioBroadcast"), cover: "https://i.example.com/fm.png" },
+  { title: "Rainy & Slow", from: "Spotify Playlist", uri: "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3aAAAAAAAAAAAAAAAAAAAAAA?sid=12", about: about("Rainy", "object.container.playlistContainer"), cover: "http://192.168.1.1/admin.png" },
+  { title: "Just a page", from: "A shortcut", uri: "", type: "shortcut", about: about("x", "object.container") },
+];
+async function withSpotify(t, options) {
+  const x = await house(t, options);
+  const real = x.px.fetch;
+  x.spotify = { up: true, asked: [] };
+  x.px.fetch = async (address, o) => {
+    const u = new URL(address);
+    if (u.host === "open.spotify.com") { x.spotify.asked.push(u.searchParams.get("url")); return x.spotify.up ? Response.json({ title: "Kitchen Disco", thumbnail_url: "https://i.example.com/disco.jpg" }) : new Response("no", { status: 500 }); }
+    if (u.host === "i.example.com") return new Response(Buffer.from("89504e47", "hex"), { headers: { "content-type": "image/png" } });
+    return real(address, o);
+  };
+  x.speakers.favourites = FAVOURITES;
+  return x;
+}
+
+test("favourites from the Sonos app: radio plays live, a playlist is queued", async (t) => {
+  const { screen, speakers, id, browser } = await withSpotify(t);
+  const { data } = await screen.get("/api/music/picks");
+  assert.deepEqual(data.items.map((x) => [x.title, x.from, x.live, x.mine]), [["Made Up FM", "iHeartRadio Station", true, false], ["Rainy & Slow", "Spotify Playlist", false, false]]);
+  assert.equal((await screen.get(data.items[0].art)).headers["content-type"], "image/png");
+  assert.equal(data.items[1].art, null); // never a picture from an address on the home network
+  assert.equal((await browser("home").get("/api/music/picks")).status, 401);
+  assert.equal((await browser("home").get(data.items[0].art)).status, 401);
+  const kitchen = speakers.room("Kitchen");
+  const rooms = [id("Kitchen")];
+  const played = await screen.post("/api/music/picks/play", { id: data.items[0].id, rooms });
+  assert.equal(played.status, 200, JSON.stringify(played.data));
+  assert.equal(kitchen.uri, FAVOURITES[0].uri);
+  assert.equal(kitchen.queue.length, 0);
+  const g = played.data.groups.find((x) => x.id === kitchen.id);
+  assert.deepEqual([g.playing, g.source, g.title, g.art], [true, "Radio", "Made Up FM", data.items[0].art]);
+  speakers.spotifyNumber = ""; // a saved playlist carries its own sign-in words
+  speakers.favourites = [{ ...FAVOURITES[1], about: `${FAVOURITES[1].about}#Svc-` }];
+  const next = (await screen.get("/api/music/picks")).data.items[0];
+  assert.equal((await screen.post("/api/music/picks/play", { id: next.id, rooms, shuffle: true })).status, 200);
+  assert.deepEqual([kitchen.queue.length, kitchen.playing, kitchen.mode, kitchen.uri], [1, true, "SHUFFLE_NOREPEAT", `x-rincon-queue:${kitchen.id}#0`]);
+  assert.equal((await screen.post("/api/music/picks/play", { id: "sffffffffffffffff", rooms })).status, 404);
+  assert.deepEqual(speakers.bad, []);
+});
+
+test("Spotify links: added on a phone, named by Spotify, and played", async (t) => {
+  const { b, screen, speakers, id, spotify } = await withSpotify(t);
+  speakers.favourites = [];
+  const link = "https://open.spotify.com/intl-de/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123";
+  assert.ok([401, 403].includes((await screen.post("/api/music/links", { link })).status)); // the kitchen screen only plays
+  const added = await b.post("/api/music/links", { link });
+  assert.equal(added.status, 200, JSON.stringify(added.data));
+  assert.deepEqual(spotify.asked, ["https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"]);
+  const [x] = added.data.items;
+  assert.deepEqual([x.title, x.from, x.mine], ["Kitchen Disco", "Spotify playlist", true]);
+  assert.equal((await screen.get(x.art)).headers["content-type"], "image/png");
+  assert.equal((await b.post("/api/music/links", { link })).status, 409);
+  // The first of Spotify's two numbers is refused here, so the second is used.
+  const kitchen = speakers.room("Kitchen");
+  const rooms = [id("Kitchen")];
+  assert.equal((await screen.post("/api/music/picks/play", { id: x.id, rooms })).status, 200);
+  assert.equal(kitchen.queue[0].uri, "x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a37i9dQZF1DXcBWIGoYBM5M");
+  assert.match(kitchen.queue[0].about, /SA_RINCON3079_X_#Svc3079-0-Token/);
+  assert.equal(kitchen.playing, true);
+  speakers.noSpotify = true;
+  const refused = await screen.post("/api/music/picks/play", { id: x.id, rooms });
+  assert.equal(refused.status, 409);
+  assert.match(refused.data.error, /Spotify is added in the Sonos app/);
+  // Spotify's page away: a name can be typed.
+  spotify.up = false;
+  const album = "spotify:album:6wiUBliPe76YAVpNEdidpY";
+  assert.equal((await b.post("/api/music/links", { link: album })).data.code, "name_needed");
+  assert.equal((await b.post("/api/music/links", { link: album, name: "Sunday" })).data.items[1].title, "Sunday");
+  assert.deepEqual((await b.del(`/api/music/links/${x.id}`)).data.items.map((i) => i.title), ["Sunday"]);
+  assert.deepEqual(speakers.bad, []);
+});
+
+test("reading Spotify links, station details and covers", () => {
+  const key = "37i9dQZF1DXcBWIGoYBM5M";
+  assert.deepEqual(readSpotify(`open.spotify.com/album/${key}`), { kind: "album", key });
+  for (const bad of ["hello", `https://evil.example/open.spotify.com/album/${key}`, `https://open.spotify.com.evil.example/album/${key}`, `https://open.spotify.com/user/${key}`, `https://open.spotify.com/album/${key}/../x`]) assert.throws(() => readSpotify(bad), /isn't a Spotify link/, bad);
+  assert.throws(() => readSpotify(`https://open.spotify.com/artist/${key}`), /whole artist/);
+  assert.deepEqual(onAir("A Band - A Song"), { title: "A Song", artist: "A Band" });
+  assert.deepEqual(onAir("BR P|TYPE=SNG|TITLE A Song|ARTIST A Band|ALBUM "), { title: "A Song", artist: "A Band" });
+  assert.deepEqual(onAir("ZPSTR_CONNECTING"), { title: "", artist: "" });
+  assert.equal(webPicture("https://i.scdn.co/image/abc"), "https://i.scdn.co/image/abc");
+  for (const bad of ["http://i.scdn.co/x", "https://192.168.1.1/x", "https://2130706433/x", "https://localhost/x", "https://nas.local/x", "https://a.example:8443/x", "https://[::1]/x", "file:///etc/passwd", "", undefined]) assert.equal(webPicture(bad), null, String(bad));
+});
+
+test("a Plex with no music library says so, so the page can leave it out", async (t) => {
+  const { b, px } = await house(t, { link: false });
+  const real = px.fetch;
+  px.fetch = (address, o) => (new URL(address).pathname === "/library/sections" && o.headers["x-plex-token"] === px.TOKEN ? Promise.resolve(Response.json({ MediaContainer: { Directory: [{ key: "1", type: "movie" }] } })) : real(address, o));
+  await b.post("/api/music/plex/start");
+  px.signedIn = true;
+  await b.post("/api/music/plex/check");
+  assert.equal((await b.get("/api/state")).data.music.plex.music, false);
 });

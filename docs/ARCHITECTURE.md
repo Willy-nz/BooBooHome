@@ -12,6 +12,8 @@ BooBooHome's own server (`server/`) is the application people see and sign in to
 
 Music (0.4.0): the server plays the family's Plex music on their Sonos speakers itself (`src/music.js`, `plex.js`, `sonos.js`). The owner chose this on 28 Dec 2026 over running Home Assistant for it. The way it talks to the speakers follows Home Assistant's and SoCo's code, credited in `THIRD-PARTY.md`. A speaker fetches each song from the server, on the home-network port, at a signed address; it never gets the Plex sign-in, and Plex needn't be linked in the Sonos app.
 
+Favourites (0.9.0): the Music page opens on what's saved as Sonos Favourites (read from a speaker, `FV:2`), plus Spotify links added on a phone. The speakers play these through the services set up in the Sonos app, so BooBooHome holds no Spotify or iHeartRadio sign-in. A link's name and cover come from Spotify's public oEmbed page. Covers are fetched by the server, only from the speaker or a public https address. Plex's tabs show only when it has a music library. Not built: searching Spotify, which needs a Spotify developer app and Premium.
+
 Server page (0.6.0, `src/monitor.js`): looks every minute, and every few seconds while the page is open, at Plex (`/identity`, `/status/sessions`), Tohyee (`/api/health`), Tohyee TV (`http://127.0.0.1:34500/channels.json`) and the computer's CPU and RAM. It only looks; it can't start or stop anything. Admin logins and the linked kitchen screen can see it.
 
 Photos (0.7.0): ordinary files in Work, Personal and Frame folders on a drive the owner picks. See `docs/PHOTOS.md`.

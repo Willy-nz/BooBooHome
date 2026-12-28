@@ -21,6 +21,7 @@ const attribute = (words, name) => {
 const SERVICES = {
   AVTransport: ["/MediaRenderer/AVTransport/Control", "urn:schemas-upnp-org:service:AVTransport:1"],
   RenderingControl: ["/MediaRenderer/RenderingControl/Control", "urn:schemas-upnp-org:service:RenderingControl:1"],
+  ContentDirectory: ["/MediaServer/ContentDirectory/Control", "urn:schemas-upnp-org:service:ContentDirectory:1"],
   ZoneGroupTopology: ["/ZoneGroupTopology/Control", "urn:schemas-upnp-org:service:ZoneGroupTopology:1"],
 };
 const isHome = (address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(address);
@@ -82,6 +83,34 @@ function sourceOf(uri) {
   if (/^(x-rincon-mp3radio|x-sonosapi-stream|x-sonosapi-radio|x-sonosapi-hls|aac|hls-radio):/.test(uri)) return "Radio";
   return null;
 }
+/** Plays straight away, as radio does, and never goes in the queue (SoCo's list). */
+const isLive = (uri, about) => /^(hls-aac|hls-radio|x-rincon-mp3radio|x-sonosapi-hls|x-sonosapi-stream|x-sonosapi-radio[\w-]*):/.test(uri) || /<upnp:class>object\.item\.audioItem\.(audioBroadcast|audioBook)/.test(about);
+/** What a station says is on, which comes in a few shapes (SoCo). */
+function onAir(words) {
+  if (/TYPE=SNG\|/.test(words)) {
+    const part = (name) => ((new RegExp(`(?:^|\\|)${name} ([^|]*)`).exec(words) || [])[1] || "").trim();
+    return { title: part("TITLE"), artist: part("ARTIST") };
+  }
+  if (/TYPE=|^ZPSTR_/.test(words)) return { title: "", artist: "" };
+  const at = words.indexOf(" - ");
+  return at > 0 ? { title: words.slice(at + 3).trim(), artist: words.slice(0, at).trim() } : { title: words.trim(), artist: "" };
+}
+/** A picture on the web that a speaker told us about: a plain secure address with a real name, never one on the home network. */
+function webPicture(address) {
+  try {
+    const u = new URL(address);
+    return u.protocol === "https:" && !u.port && !u.username && /^([a-z0-9-]+\.)+[a-z]{2,}$/i.test(u.hostname) && !/\.(local|lan|home|internal|localhost|arpa)$/i.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+const SPOTIFY = { // how Sonos names each kind of Spotify link (SoCo's share links)
+  album: ["x-rincon-cpcontainer:1004206c", "00040000", "object.container.album.musicAlbum"],
+  playlist: ["x-rincon-cpcontainer:1006206c", "1006206c", "object.container.playlistContainer"],
+  show: ["x-rincon-cpcontainer:1006206c", "1006206c", "object.container.playlistContainer"],
+  track: ["", "00032020", "object.item.audioItem.musicTrack"],
+  episode: ["", "00032020", "object.item.audioItem.musicTrack"],
+};
 const seconds = (t) => {
   const m = /^(\d+):(\d\d):(\d\d)/.exec(t);
   return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0;
@@ -93,14 +122,14 @@ function makeSonos({ fetch, look = null, port = 1400 }) {
   let lastKnock = 0;
   let looking = null;
 
-  async function ask(base, service, action, values = {}) {
+  async function ask(base, service, action, values = {}, wait = 8000) {
     const [where, type] = SERVICES[service];
     const inner = Object.entries(values).map(([k, v]) => `<${k}>${escape(v)}</${k}>`).join("");
     const body = `<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:${action} xmlns:u="${type}">${inner}</u:${action}></s:Body></s:Envelope>`;
     let r;
     let xml;
     try {
-      r = await fetch(base + where, { method: "POST", headers: { "content-type": 'text/xml; charset="utf-8"', soapaction: `"${type}#${action}"` }, body, signal: AbortSignal.timeout(8000), redirect: "error" });
+      r = await fetch(base + where, { method: "POST", headers: { "content-type": 'text/xml; charset="utf-8"', soapaction: `"${type}#${action}"` }, body, signal: AbortSignal.timeout(wait), redirect: "error" });
       xml = await r.text();
     } catch {
       throw new Problem(502, "A speaker isn't answering just now.");
@@ -108,7 +137,7 @@ function makeSonos({ fetch, look = null, port = 1400 }) {
     if (!r.ok) throw Object.assign(new Problem(409, "The speaker couldn't do that."), { sonos: tag(xml, "errorCode") });
     return xml;
   }
-  const transport = (base, action, values) => ask(base, "AVTransport", action, { InstanceID: 0, ...values });
+  const transport = (base, action, values, wait) => ask(base, "AVTransport", action, { InstanceID: 0, ...values }, wait);
 
   function readGroups(xml) {
     return [...xml.matchAll(/<ZoneGroup\s[^>]*>[\s\S]*?<\/ZoneGroup>/g)]
@@ -189,9 +218,19 @@ function makeSonos({ fetch, look = null, port = 1400 }) {
           const uri = tag(position, "TrackURI");
           const source = sourceOf(uri);
           const fixed = source === "TV" || source === "Line-in";
+          let title = tag(about, "dc:title");
+          let artist = tag(about, "dc:creator");
+          if (source === "Radio") {
+            // The title a station gives is often just its address, so its name comes from what was set to play.
+            const station = tag(tag(await transport(base, "GetMediaInfo").catch(() => ""), "CurrentURIMetaData"), "dc:title");
+            const air = onAir(tag(about, "r:streamContent"));
+            const given = artist ? title : "";
+            title = air.title || given || station || "Radio";
+            artist = air.title ? air.artist || (station === title ? "" : station) : artist;
+          }
           return {
             id: g.id, playing: ["PLAYING", "TRANSITIONING"].includes(tag(info, "CurrentTransportState")), source, uri,
-            title: fixed ? source : tag(about, "dc:title") || tag(about, "r:streamContent") || (source === "Radio" ? "Radio" : ""), artist: fixed ? "" : tag(about, "dc:creator"), album: fixed ? "" : tag(about, "upnp:album"),
+            title: fixed ? source : title, artist: fixed ? "" : artist, album: fixed ? "" : tag(about, "upnp:album"),
             cover: fixed ? "" : tag(about, "upnp:albumArtURI"), seconds: seconds(tag(position, "TrackDuration")), at: seconds(tag(position, "RelTime")),
             rooms: g.rooms.map((r, i) => ({ id: r.id, name: r.name, volume: volumes[i] })),
           };
@@ -259,9 +298,45 @@ function makeSonos({ fetch, look = null, port = 1400 }) {
       const about = `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="${escape(song.id)}" parentID="-1" restricted="true"><dc:title>${escape(song.title)}</dc:title><dc:creator>${escape(song.artist)}</dc:creator><upnp:album>${escape(song.album)}</upnp:album><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="http-get:*:${song.type}:*">${escape(song.address)}</res></item></DIDL-Lite>`;
       return transport(leader.base, "AddURIToQueue", { EnqueuedURI: song.address, EnqueuedURIMetaData: about, DesiredFirstTrackNumberEnqueued: 0, EnqueueAsNext: 0 });
     },
-    async start(leader) {
+    /** What's saved as favourites in the Sonos app: stations, playlists, albums. Shortcuts that only open a page there are left out. */
+    async favourites() {
+      const [g] = await groups();
+      const { base } = lead(g);
+      const xml = tag(await ask(base, "ContentDirectory", "Browse", { ObjectID: "FV:2", BrowseFlag: "BrowseDirectChildren", Filter: "*", StartingIndex: 0, RequestedCount: 200, SortCriteria: "" }), "Result");
+      return [...xml.matchAll(/<item\s[^>]*>[\s\S]*?<\/item>/g)]
+        .map(([entry]) => {
+          const uri = tag(entry, "res").trim();
+          const about = tag(entry, "r:resMD");
+          return { uri, about, base, type: tag(entry, "r:type"), title: tag(entry, "dc:title"), from: tag(entry, "r:description"), cover: tag(entry, "upnp:albumArtURI"), live: isLive(uri, about) };
+        })
+        .filter((f) => f.uri && f.about && f.type !== "shortcut" && f.title);
+    },
+    /** A station: played as it is, not queued. */
+    async live(leader, { uri, about }) {
+      await transport(leader.base, "SetAVTransportURI", { CurrentURI: uri, CurrentURIMetaData: about }, 20000);
+      await transport(leader.base, "Play", { Speed: 1 }, 20000);
+    },
+    /** Lines up a whole playlist or album that the speaker's own music services know. */
+    line: (leader, { uri, about }) => transport(leader.base, "AddURIToQueue", { EnqueuedURI: uri, EnqueuedURIMetaData: about, DesiredFirstTrackNumberEnqueued: 0, EnqueueAsNext: 0 }, 30000),
+    /** The same, from a Spotify link. Sonos knows Spotify by one of two numbers, depending on where the account is from. */
+    async spotify(leader, { kind, key, title }) {
+      const [before, id, type] = SPOTIFY[kind];
+      const link = `spotify%3a${kind}%3a${key}`;
+      let fault;
+      for (const service of [2311, 3079]) {
+        const about = `<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/"><item id="${id}${link}" parentID="-1" restricted="true"><dc:title>${escape(title)}</dc:title><upnp:class>${type}</upnp:class><desc id="cdudn" nameSpace="urn:schemas-rinconnetworks-com:metadata-1-0/">SA_RINCON${service}_X_#Svc${service}-0-Token</desc></item></DIDL-Lite>`;
+        try {
+          return await this.line(leader, { uri: before + link, about });
+        } catch (error) {
+          if (!error.sonos) throw error;
+          fault = error;
+        }
+      }
+      throw fault;
+    },
+    async start(leader, shuffle = false) {
       await transport(leader.base, "SetAVTransportURI", { CurrentURI: `x-rincon-queue:${leader.id}#0`, CurrentURIMetaData: "" });
-      await transport(leader.base, "SetPlayMode", { NewPlayMode: "NORMAL" }).catch(() => {}); // or a shuffle left on would jumble it
+      await transport(leader.base, "SetPlayMode", { NewPlayMode: shuffle ? "SHUFFLE_NOREPEAT" : "NORMAL" }).catch(() => {}); // or a shuffle left on would jumble it
       await transport(leader.base, "Seek", { Unit: "TRACK_NR", Target: 1 });
       await transport(leader.base, "Play", { Speed: 1 });
     },
@@ -276,21 +351,36 @@ function makeSonos({ fetch, look = null, port = 1400 }) {
         s.setTimeout(4000, () => s.destroy(new Error("slow")));
         s.on("error", () => fail(new Problem(502, "A speaker isn't answering just now.")));
       }),
-    /** The cover the speaker has for something that isn't from Plex. Only from the speaker itself. */
+    /** The cover for something that isn't from Plex: from the speaker itself, or from the music service's own website. */
     async cover(id) {
       const { base } = lead(await group(id));
-      const path = tag(tag(await transport(base, "GetPositionInfo"), "TrackMetaData"), "upnp:albumArtURI");
-      if (!/^\/getaa\?/.test(path)) throw new Problem(404, "No picture.");
-      let r;
+      return this.picture(base, tag(tag(await transport(base, "GetPositionInfo"), "TrackMetaData"), "upnp:albumArtURI"));
+    },
+    async picture(base, address) {
+      const where = coverAt(base, address);
+      if (!where) throw new Problem(404, "No picture.");
       try {
-        r = await fetch(base + path, { redirect: "error", signal: AbortSignal.timeout(8000) });
+        const r = await fetch(where, { redirect: "error", signal: AbortSignal.timeout(8000) });
+        const type = (r.headers.get("content-type") || "").split(";")[0];
+        if (!r.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type) || Number(r.headers.get("content-length")) > MOST_PICTURE) throw new Error("not a picture");
+        const parts = [];
+        let size = 0;
+        for await (const part of r.body) {
+          if ((size += part.length) > MOST_PICTURE) throw new Error("too big");
+          parts.push(part);
+        }
+        return { type, body: Buffer.concat(parts) };
       } catch {
         throw new Problem(404, "No picture.");
       }
-      const type = (r.headers.get("content-type") || "").split(";")[0];
-      if (!r.ok || !/^image\/(jpeg|png|webp|gif)$/.test(type) || Number(r.headers.get("content-length")) > 5e6) throw new Problem(404, "No picture.");
-      return { type, body: Buffer.from(await r.arrayBuffer()) };
     },
   };
 }
-module.exports = { makeSonos, sourceOf };
+const MOST_PICTURE = 5e6;
+/** Where to fetch a cover from, or null if it isn't somewhere we'd go. */
+function coverAt(base, address) {
+  if (/^\/getaa\?/.test(address)) return base ? base + address : null;
+  if (base && String(address).startsWith(`${base}/getaa?`)) return address;
+  return webPicture(address);
+}
+module.exports = { makeSonos, sourceOf, onAir, webPicture, coverAt, SPOTIFY };

@@ -319,6 +319,16 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/music/browse": ["family", (c) => music.plex.browse(c.query.get("what"), c.query.get("q"), c.query.get("from"))],
     "GET /api/music/inside": ["family", async (c) => ({ items: await music.plex.inside(c.query.get("kind"), c.query.get("id")) })],
     "POST /api/music/play": ["family", (c) => music.play(c.body)],
+    "GET /api/music/picks": ["family", () => music.picks()],
+    "POST /api/music/picks/play": ["family", (c) => music.playPick(c.body)],
+    "POST /api/music/links": ["signed", async (c) => {
+      await music.addLink(c.body);
+      return music.picks();
+    }],
+    "DELETE /api/music/links/:id": ["signed", (c) => {
+      music.removeLink(c.params.id);
+      return music.picks();
+    }],
     "POST /api/music/control": ["family", (c) => music.control(c.body)],
     "POST /api/music/volume": ["family", (c) => music.volume(c.body)],
     "POST /api/music/room": ["family", (c) => music.room(c.body)],
@@ -548,9 +558,10 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         const song = door === "home" && reading && /^\/music\/song\/(\d{1,12})-([ac])-([\w-]{32})\.(\w{2,4})$/.exec(url.pathname);
         if (song) return await music.song(request, response, song[1], song[2], song[3], song[4]);
         const cover = reading && (/^\/api\/music\/art\/(\d{1,12})$/.exec(url.pathname) || (url.pathname === "/api/music/cover" && [null, null]));
-        if (cover) {
+        const pickArt = reading && /^\/api\/music\/pick-art\/([sl][0-9a-f]{16})$/.exec(url.pathname);
+        if (cover || pickArt) {
           allow("family");
-          const picture = cover[1] ? await music.plex.picture(cover[1]) : await music.cover(url.searchParams.get("group"));
+          const picture = pickArt ? await music.pickArt(pickArt[1]) : cover[1] ? await music.plex.picture(cover[1]) : await music.cover(url.searchParams.get("group"));
           response.writeHead(200, { "content-type": picture.type, "content-length": picture.body.length, "cache-control": "private, max-age=86400" });
           return response.end(request.method === "HEAD" ? undefined : picture.body);
         }

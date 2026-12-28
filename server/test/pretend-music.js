@@ -5,13 +5,13 @@ const http = require("node:http");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const un = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, "&");
 const WANTS = {
-  GetZoneGroupState: [], GetTransportInfo: ["InstanceID"], GetPositionInfo: ["InstanceID"], GetVolume: ["InstanceID", "Channel"], SetRelativeVolume: ["InstanceID", "Channel", "Adjustment"],
+  GetZoneGroupState: [], GetTransportInfo: ["InstanceID"], GetPositionInfo: ["InstanceID"], GetMediaInfo: ["InstanceID"], Browse: ["ObjectID", "BrowseFlag", "Filter", "StartingIndex", "RequestedCount", "SortCriteria"], GetVolume: ["InstanceID", "Channel"], SetRelativeVolume: ["InstanceID", "Channel", "Adjustment"],
   Play: ["InstanceID", "Speed"], Pause: ["InstanceID"], Next: ["InstanceID"], Previous: ["InstanceID"], Seek: ["InstanceID", "Unit", "Target"], SetPlayMode: ["InstanceID", "NewPlayMode"],
   SetAVTransportURI: ["InstanceID", "CurrentURI", "CurrentURIMetaData"], RemoveAllTracksFromQueue: ["InstanceID"], BecomeCoordinatorOfStandaloneGroup: ["InstanceID"],
   DelegateGroupCoordinationTo: ["InstanceID", "NewCoordinator", "RejoinGroup"], AddURIToQueue: ["InstanceID", "EnqueuedURI", "EnqueuedURIMetaData", "DesiredFirstTrackNumberEnqueued", "EnqueueAsNext"],
 };
 async function sonos(names) {
-  const home = { rooms: [], calls: [], bad: [] };
+  const home = { rooms: [], calls: [], bad: [], favourites: [], noSpotify: false, spotifyNumber: 3079 };
   const group = (r) => home.rooms.filter((x) => x.leader === r.leader);
   const alone = (r) => Object.assign(r, { leader: r.id, queue: [], at: 0, playing: false, uri: "", about: "" });
   const state = () => {
@@ -27,6 +27,13 @@ async function sonos(names) {
     if (name === "GetZoneGroupState") return `<ZoneGroupState>${esc(state())}</ZoneGroupState>`;
     if (name === "GetTransportInfo") return `<CurrentTransportState>${lead.playing ? "PLAYING" : "PAUSED_PLAYBACK"}</CurrentTransportState>`;
     if (name === "GetPositionInfo") return `<Track>${r.at + 1}</Track><TrackDuration>0:03:20</TrackDuration><TrackMetaData>${esc(now(r).about)}</TrackMetaData><TrackURI>${esc(now(r).uri)}</TrackURI><RelTime>0:00:12</RelTime>`;
+    if (name === "GetMediaInfo") return `<CurrentURI>${esc(lead.uri)}</CurrentURI><CurrentURIMetaData>${esc(lead.about)}</CurrentURIMetaData>`;
+    if (name === "Browse") {
+      if (v.ObjectID !== "FV:2") return 701;
+      const list = home.favourites.map((f, i) => `<item id="FV:2/${i}" parentID="FV:2" restricted="false"><dc:title>${esc(f.title)}</dc:title><upnp:class>object.itemobject.item.sonos-favorite</upnp:class><r:ordinal>${i}</r:ordinal><res protocolInfo="x">${esc(f.uri || "")}</res><upnp:albumArtURI>${esc(f.cover || "")}</upnp:albumArtURI><r:type>${f.type || "instantPlay"}</r:type><r:description>${esc(f.from)}</r:description><r:resMD>${esc(f.about)}</r:resMD></item>`);
+      return `<Result>${esc(`<DIDL-Lite>${list.join("")}</DIDL-Lite>`)}</Result><NumberReturned>${list.length}</NumberReturned>`;
+    }
+    if (name === "AddURIToQueue" && /spotify/.test(v.EnqueuedURI) && (home.noSpotify || !v.EnqueuedURIMetaData.includes(`#Svc${home.spotifyNumber}-`))) return 800;
     if (name === "GetVolume") return `<CurrentVolume>${r.volume}</CurrentVolume>`;
     if (name === "SetRelativeVolume") r.volume = Math.max(0, Math.min(100, r.volume + Number(v.Adjustment)));
     if (name === "Play") { if (!now(r).uri) return 701; r.playing = true; }

@@ -152,6 +152,14 @@ label.f>span{display:block;margin-bottom:.3rem}
 .wide-screen .music{flex-direction:row}.wide-screen .music>*+*{margin:0 0 0 1rem}
 .wide-screen .mnow{width:25rem;align-self:flex-start}
 .phone .mkey{width:2.9rem;height:2.9rem}.phone .mbar .mkeys>*+*{margin-left:.4rem}
+/* What to choose from: one line, sliding sideways when it must */
+.mtabs{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.mtabs::-webkit-scrollbar{display:none}
+.mtabs .chip{flex:none}.phone .mrooms .chip{padding:0 .8rem}
+.mrooms .chip[aria-pressed=true]{background:var(--dark);color:var(--on);border-color:var(--dark)}
+.mlive{display:inline-block;width:.6rem;height:.6rem;border-radius:50%;background:currentColor;margin-right:.5rem;flex:none}
+.mspeak{align-self:flex-start;min-height:2.75rem}
+.mhead{font-size:1.4rem}
 .digits{font-size:1.7rem;letter-spacing:.3em;text-align:center}
 /* Photos */
 .month{font-size:1.05rem;font-weight:600;margin:1rem 0 .5rem}

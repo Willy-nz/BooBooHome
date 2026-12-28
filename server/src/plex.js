@@ -23,6 +23,7 @@ function makePlex(store, { fetch, version }) {
   const link = () => store.setting("plex"); // { token (sealed), url, name, id }
   let pending = null; // { id, until }
   let problem = null;
+  let hasMusic = null; // not known until looked
   const art = new Map(); // item id -> picture address in Plex
 
   function headers(token) {
@@ -98,9 +99,17 @@ function makePlex(store, { fetch, version }) {
   }
   const items = (c) => (c.Metadata || []).map(item);
 
+  async function sectionsOfMusic() {
+    const found = ((await ask("/library/sections")).Directory || []).filter((s) => s.type === "artist" && /^\d+$/.test(s.key));
+    hasMusic = found.length > 0;
+    return found;
+  }
+
   return {
     PLAYS,
-    status: () => (link() ? { linked: true, name: link().name, problem } : { linked: false }),
+    /** Whether there's a music library at all, so the page needn't offer an empty one. */
+    lookForMusic: () => (link() ? sectionsOfMusic().then(() => {}, () => {}) : Promise.resolve()),
+    status: () => (link() ? { linked: true, name: link().name, problem, music: hasMusic } : { linked: false }),
     async startLink() {
       const pin = await site("POST", "pins?strong=true");
       if (!/^[\w-]{4,80}$/.test(String(pin.code)) || !/^\d+$/.test(String(pin.id))) throw new Problem(502, "Plex's website couldn't do that. Try again in a minute.");
@@ -126,6 +135,8 @@ function makePlex(store, { fetch, version }) {
         pending = null;
         problem = null;
         art.clear();
+        hasMusic = null;
+        await this.lookForMusic();
         return { linked: true, name: server.name };
       }
       pending = null;
@@ -141,7 +152,7 @@ function makePlex(store, { fetch, version }) {
       const from = Math.max(0, Math.min(100000, Number(fromInput) || 0));
       const page = (size) => `X-Plex-Container-Start=${from}&X-Plex-Container-Size=${size}`;
       if (what === "playlists") return { items: items(await ask("/playlists?playlistType=audio")), more: false };
-      const sections = ((await ask("/library/sections")).Directory || []).filter((s) => s.type === "artist" && /^\d+$/.test(s.key));
+      const sections = await sectionsOfMusic();
       if (!sections.length) throw new Problem(404, "There's no music library in your Plex.");
       const each = async (query) => (await Promise.all(sections.map(async (s) => items(await ask(`/library/sections/${s.key}/all?${query}`))))).flat();
       if (what === "albums" || what === "artists") {
