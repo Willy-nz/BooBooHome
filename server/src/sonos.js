@@ -383,4 +383,4 @@ function coverAt(base, address) {
   if (base && String(address).startsWith(`${base}/getaa?`)) return address;
   return webPicture(address);
 }
-module.exports = { makeSonos, sourceOf, onAir, webPicture, coverAt, SPOTIFY };
+module.exports = { makeSonos, sourceOf, onAir, webPicture, coverAt, SPOTIFY, isHome, homeCards };

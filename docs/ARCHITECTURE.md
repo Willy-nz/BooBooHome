@@ -18,6 +18,8 @@ Server page (0.6.0, `src/monitor.js`): looks every minute, and every few seconds
 
 Photos (0.7.0): ordinary files in Work, Personal and Frame folders on a drive the owner picks. See `docs/PHOTOS.md`.
 
+Heat pumps (`src/heat.js`, `src/tapo.js`): BooBooHome speaks to a Tapo H110 on the home network (KLAP), not through Home Assistant or Tapo's cloud. Only a hash of the login is kept, sealed with `secret.key`. Infrared is one way, so the state shown is what was last sent; every message holds the whole state, so sending one again is safe. Following the weather runs once a minute on the server, with a 2 degree gap and 20 minutes between switches. A change by hand, here or in the Tapo app, is left alone until the next day's start; one made with the heat pump's own remote can't be seen. If the weather can't be fetched it uses the last forecast for up to 12 hours, then starts nothing, and what it turned on still goes off at the end time.
+
 Not built yet: Home Assistant connection, cameras, meals, lists, goals, profiles' details.
 
 Where the rest of this page describes the application or its logins, this decision comes first; it still applies to the Home Assistant part.
