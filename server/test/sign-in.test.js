@@ -6,7 +6,8 @@ const { totpCode, nowStep } = require("../src/auth");
 
 test("signing in over two pages: password, then the number", async (t) => {
   const s = await start(t);
-  const { password, secret, backupCodes } = await s.parent();
+  const { password, secret, made } = await s.parent();
+  const { backupCodes } = made.data;
   const phone = s.browser();
   assert.equal((await phone.post("/api/sign-in/start", { username: "alex", password: "not the password" })).status, 401);
   assert.equal((await phone.post("/api/sign-in/start", { username: "nobody", password })).status, 401);
