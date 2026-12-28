@@ -15,7 +15,7 @@ function newer(a, b) {
 /**
  * Looks for a newer BooBooHome on GitHub, and asks this computer's updater to install it.
  * The server itself can't change its own program: it only leaves a note in requestDir. The updater (a Windows scheduled
- * task, installer/windows/updater.ps1) works out for itself what to download, checks it, and says how it's going in statusDir.
+ * task, installer/windows/updater.ps1) never touches that folder, which this server could tamper with if it were broken into. It works out for itself what to download, checks it, and says how it's going in statusDir.
  */
 function makeUpdates({ version, fetch, requestDir, statusDir, onChange }) {
   let latest = null;
@@ -42,29 +42,47 @@ function makeUpdates({ version, fetch, requestDir, statusDir, onChange }) {
   const lookOnce = () => (running = running || look().finally(() => (running = null)));
   const ready = () => Boolean(latest && /^\d+\.\d+\.\d+$/.test(version) && newer(latest, version));
 
+  const askedAt = () => {
+    try {
+      return fs.statSync(requestFile).mtimeMs;
+    } catch {
+      return 0;
+    }
+  };
+  const status = () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(statusDir, "status.json"), "utf8").replace(/^\ufeff/, ""));
+    } catch {
+      return null;
+    }
+  };
+  /** Takes the note away once the updater has started on it. (It can't: see above.) */
+  function tidy() {
+    if (!requestDir || !statusDir) return;
+    const asked = askedAt();
+    const s = asked && status();
+    if (s && Date.parse(s.at) >= asked - 1000) fs.rmSync(requestFile, { force: true });
+  }
+  // A note from before this start has been dealt with, one way or the other.
+  if (requestDir) fs.rmSync(requestFile, { force: true });
+
   function progress() {
     if (!statusDir) return null;
-    let asked = 0;
-    try {
-      asked = fs.statSync(requestFile).mtimeMs;
-    } catch {
-      /* nothing asked for */
-    }
+    tidy();
+    const asked = askedAt();
     if (asked) {
       if (Date.now() - asked < 5 * 60000) return { state: "waiting", message: "Starting the update…" };
       return { state: "failed", message: "The server's updater didn't start. Restart the server, then try again." };
     }
-    try {
-      const s = JSON.parse(fs.readFileSync(path.join(statusDir, "status.json"), "utf8").replace(/^\ufeff/, ""));
-      const at = Date.parse(s.at);
-      if (s.state === "working" && !(Date.now() - at < 30 * 60000)) return { state: "failed", message: "The last update stopped part way. Try again." };
-      return { state: s.state, message: String(s.message), at };
-    } catch {
-      return null;
-    }
+    const s = status();
+    if (!s) return null;
+    const at = Date.parse(s.at);
+    if (s.state === "working" && !(Date.now() - at < 30 * 60000)) return { state: "failed", message: "The last update stopped part way. Try again." };
+    return { state: s.state, message: String(s.message), at };
   }
   return {
     ready,
+    tidy,
     poll: () => (Date.now() - tried > 6 * 3600000 ? lookOnce() : null),
     async view({ again = false } = {}) {
       if (again ? Date.now() - tried > 20000 : Date.now() - tried > 3600000) await lookOnce();

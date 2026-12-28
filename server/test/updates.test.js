@@ -26,6 +26,12 @@ test("the button only leaves a note for the updater, and only when there is some
   const next = makeUpdates({ version: "0.3.0", requestDir: dir, statusDir: dir, onChange() {}, fetch: async () => new Response(null, { status: 302, headers: { location } }) });
   await next.start();
   const note = path.join(dir, "request.txt");
+  // The updater can't touch the note; the server takes it away once the updater has started.
+  fs.writeFileSync(path.join(dir, "status.json"), JSON.stringify({ state: "working", message: "Looking", at: new Date(Date.now() + 2000).toISOString() }));
+  assert.equal((await next.view()).progress.state, "working");
+  assert.ok(!fs.existsSync(note));
+  fs.rmSync(path.join(dir, "status.json"));
+  await next.start();
   assert.equal(fs.readFileSync(note, "utf8"), "update please\n");
   assert.equal((await next.view()).progress.state, "waiting");
   fs.utimesSync(note, new Date(Date.now() - 600000), new Date(Date.now() - 600000));

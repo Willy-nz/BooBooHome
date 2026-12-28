@@ -8,7 +8,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { start, fakeTohyee } = require("./helpers");
 const { packFor } = require("../src/weather");
 const { cleanJpeg } = require("../src/photos");
-const { openStore } = require("../src/db");
+const { openStore, MIGRATIONS } = require("../src/db");
 const { today, addDays } = require("../src/util");
 
 const segment = (marker, body) => Buffer.concat([Buffer.from([0xff, marker]), Buffer.from([(body.length + 2) >> 8, (body.length + 2) & 255]), body]);
@@ -85,4 +85,20 @@ test("the pages keep to what an older photo frame's browser understands", () => 
   assert.doesNotMatch(js, /replaceChildren|\.flat\(|\.at\(|innerHTML|structuredClone|replaceAll/);
   const css = fs.readFileSync(path.join(dir, "app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /[;{]gap:|[;{]inset:|:has\(|@container|aspect-ratio/);
+});
+
+test("data from the first release opens, with a copy kept from before the change", (t) => {
+  const dir = fs.mkdtempSync(path.join(require("node:os").tmpdir(), "booboo-old-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  openStore(dir).close(); // makes the folders and key
+  for (const f of fs.readdirSync(dir).filter((x) => x.startsWith("booboohome.db"))) fs.rmSync(path.join(dir, f));
+  const old = new DatabaseSync(path.join(dir, "booboohome.db"));
+  old.exec(MIGRATIONS[0]);
+  old.exec("pragma user_version = 1; insert into people (name, kind, colour, sort) values ('Rex', 'pet', 3, 1)");
+  old.close();
+  const store = openStore(dir);
+  assert.equal(store.get("select name from people").name, "Rex");
+  assert.equal(store.get("pragma user_version").user_version, MIGRATIONS.length);
+  assert.ok(fs.existsSync(path.join(dir, "backups", "booboohome-before-update-from-1.db")));
+  store.close();
 });

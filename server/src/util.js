@@ -77,4 +77,16 @@ class Limiter {
   }
 }
 
-module.exports = { Problem, sha256, newToken, addDays, daysBetween, wallClock, today, text, date, time, oneOf, Limiter, toMs };
+/** What counts as one address for limits. A home on IPv6 has a whole /64 of them, so those count as one. */
+function addressKey(address) {
+  const v4 = /^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/i.exec(address);
+  if (v4) return v4[1];
+  if (!address.includes(":")) return address;
+  const [head, tail] = address.toLowerCase().split("%")[0].split("::");
+  const front = head ? head.split(":") : [];
+  const back = tail ? tail.split(":") : [];
+  const all = tail === undefined ? front : [...front, ...Array(Math.max(0, 8 - front.length - back.length)).fill("0"), ...back];
+  return `${all.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, "")).join(":")}::/64`;
+}
+
+module.exports = { addressKey, Problem, sha256, newToken, addDays, daysBetween, wallClock, today, text, date, time, oneOf, Limiter, toMs };

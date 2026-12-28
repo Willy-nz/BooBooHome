@@ -43,6 +43,8 @@ const MIGRATIONS = [
   ) strict;
   create table photos (id text primary key, added_at integer not null, added_by text not null, bytes integer not null) strict;
   `,
+  // Links go when the login that made them does.
+  "alter table invites add column created_by integer references users(id) on delete cascade;",
 ];
 
 /** Opens (or makes) the family's database in dataDir. */
@@ -101,6 +103,8 @@ function openStore(dataDir) {
     },
     /** A mark only this server can make. */
     sign: (text) => crypto.createHmac("sha256", key).update(`sign:${text}`).digest("base64url"),
+    /** A mark only this server can make, for remembering a device without keeping a list. */
+    mark: (text) => crypto.createHmac("sha256", key).update(`known-device:${text}`).digest("base64url"),
     /** A dated copy of the database; keeps the newest 14. Returns its file name. */
     backUp(label = today()) {
       const dir = path.join(dataDir, "backups");
@@ -135,4 +139,4 @@ function openStore(dataDir) {
   return store;
 }
 
-module.exports = { openStore };
+module.exports = { openStore, MIGRATIONS };

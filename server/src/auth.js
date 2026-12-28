@@ -10,15 +10,23 @@ const SESSION_DAYS = 60;
 const DAY = 86400000;
 const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-let hashing = 0;
-async function derive(password, salt) {
-  // Each one takes 32 MB, so a flood of sign-ins can't use up the server's memory.
-  if (hashing >= 4) throw new Problem(429, "BooBooHome is busy. Try again in a few seconds.");
-  hashing += 1;
+/**
+ * Each password check takes 32 MB and a moment of work, so only a few run at once and a few more wait. Devices that have signed in
+ * before, and the server itself, have a lane of their own: a flood of strangers can't keep the family out.
+ */
+const lanes = { known: { running: 0, most: 2, waiting: [] }, stranger: { running: 0, most: 2, waiting: [] } };
+async function derive(password, salt, known = true) {
+  const lane = known ? lanes.known : lanes.stranger;
+  if (lane.running >= lane.most) {
+    if (lane.waiting.length >= 12) throw new Problem(429, "BooBooHome is busy. Try again in a few seconds.");
+    await new Promise((go) => lane.waiting.push(go));
+  } else lane.running += 1;
   try {
     return await scrypt(password.normalize("NFKC"), salt, 64, COST);
   } finally {
-    hashing -= 1;
+    const next = lane.waiting.shift();
+    if (next) next();
+    else lane.running -= 1;
   }
 }
 async function hashPassword(password) {
@@ -28,11 +36,11 @@ async function hashPassword(password) {
   return `scrypt$${COST.N}$${COST.r}$${COST.p}$${salt.toString("base64")}$${(await derive(password, salt)).toString("base64")}`;
 }
 const DUMMY = `scrypt$32768$8$1$${Buffer.alloc(16).toString("base64")}$${Buffer.alloc(64).toString("base64")}`;
-async function passwordMatches(password, stored) {
+async function passwordMatches(password, stored, known = true) {
   if (typeof password !== "string" || password.length > 200) return false;
   const parts = stored.split("$");
   const want = Buffer.from(parts[5], "base64");
-  return crypto.timingSafeEqual(await derive(password, Buffer.from(parts[4], "base64")), want);
+  return crypto.timingSafeEqual(await derive(password, Buffer.from(parts[4], "base64"), known), want);
 }
 
 /* Authenticator codes (RFC 6238: SHA-1, 6 digits, 30 seconds). */
@@ -73,13 +81,13 @@ function makeAuth(store) {
   const publicUser = (u) => ({ id: u.id, username: u.username, name: u.name, role: u.role, theme: u.theme });
   const hasUsers = () => Boolean(store.get("select 1 as x from users limit 1"));
 
-  function makeInvite({ kind, role, name, userId = null, hours }) {
+  function makeInvite({ kind, role, name, userId = null, hours, by = null }) {
     const token = newToken();
     store.run("delete from invites where expires_at < ?", Date.now());
     if (userId) store.run("delete from invites where user_id = ?", userId);
     store.run(
-      "insert into invites (token_hash, kind, role, name, user_id, totp_secret, expires_at) values (?,?,?,?,?,?,?)",
-      sha256(token), kind, role, name, userId, store.seal(newTotpSecret()), Date.now() + hours * 3600000,
+      "insert into invites (token_hash, kind, role, name, user_id, totp_secret, expires_at, created_by) values (?,?,?,?,?,?,?,?)",
+      sha256(token), kind, role, name, userId, store.seal(newTotpSecret()), Date.now() + hours * 3600000, by,
     );
     return token;
   }
@@ -97,8 +105,9 @@ function makeAuth(store) {
     return token;
   }
 
-  function limitAddress(address) {
-    if (!perAddress.take(address)) throw new Problem(429, "Too many tries. Wait a minute, then try again.");
+  function limitAddress(address, known = false) {
+    // A known device is counted apart, so a stranger behind the same address can't use up its tries.
+    if (!perAddress.take(`${known ? "known " : ""}${address}`)) throw new Problem(429, "Too many tries. Wait a minute, then try again.");
   }
 
   return {
@@ -149,10 +158,23 @@ function makeAuth(store) {
       return { userId, session: startSession(userId, device), backupCodes: codes };
     },
 
-    async signIn({ username, password, code }, device) {
+    /** A note for this device, so a flood of strangers can't keep it from signing in. It gives no access by itself. */
+    knownDevice() {
+      const id = newToken();
+      return `${id}.${store.mark(id)}`;
+    },
+    isKnown(note) {
+      const [id, mark] = String(note || "").split(".");
+      if (!id || !mark || id.length > 60) return false;
+      const want = Buffer.from(store.mark(id));
+      const got = Buffer.from(mark);
+      return want.length === got.length && crypto.timingSafeEqual(want, got);
+    },
+
+    async signIn({ username, password, code }, device, known = false) {
       const wrong = new Problem(401, "That username, password or code isn't right.");
       const user = typeof username === "string" && username.length <= 60 ? store.get("select * from users where username = ?", username.trim()) : null;
-      const right = await passwordMatches(password, user ? user.password_hash : DUMMY);
+      const right = await passwordMatches(password, user ? user.password_hash : DUMMY, known);
       if (!user || !right) throw wrong;
       const key = `user-${user.id}`;
       if (wrongCodes.spent(key)) throw new Problem(429, "Too many wrong codes. Wait 15 minutes, then try again.");

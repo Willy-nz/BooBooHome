@@ -6,7 +6,7 @@ const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
 const qrcode = require("qrcode-generator");
-const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter } = require("./util");
+const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter, addressKey } = require("./util");
 const { makeAuth } = require("./auth");
 const { makeCalendar } = require("./calendar");
 const { makeWeather } = require("./weather");
@@ -118,12 +118,14 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       fs.rmSync(path.join(store.dataDir, "setup-link.txt"), { force: true });
       dropClients((client) => client.userId === made.userId);
       c.setCookie(made.session);
+      c.setKnown(auth.knownDevice());
       return { backupCodes: made.backupCodes };
     }],
     "POST /api/sign-in": ["anyone", async (c) => {
       needMain(c);
-      auth.limitAddress(c.address);
-      c.setCookie(await auth.signIn(c.body, c.device));
+      auth.limitAddress(c.address, c.known);
+      c.setCookie(await auth.signIn(c.body, c.device, c.known));
+      if (!c.remembered) c.setKnown(auth.knownDevice());
       return { ok: true };
     }],
     "POST /api/sign-out": ["signed", (c) => {
@@ -145,13 +147,13 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/logins": ["admin", () => ({ users: store.all("select id, username, name, role from users order by id"), publicAddress: readPublicAddress() })],
     "POST /api/logins/invite": ["admin", (c) => {
       const name = text(c.body.name, "Their name", { max: 40 });
-      const token = auth.makeInvite({ kind: "invite", role: oneOf(c.body.role, "What they can do", ["admin", "member"]), name, hours: 72 });
+      const token = auth.makeInvite({ kind: "invite", role: oneOf(c.body.role, "What they can do", ["admin", "member"]), name, hours: 72, by: c.user.id });
       return inviteAnswer(c, token);
     }],
     "POST /api/logins/:id/reset": ["admin", (c) => {
       const user = store.get("select * from users where id = ?", c.params.id);
       if (!user) throw new Problem(404, "That login has been removed.");
-      return inviteAnswer(c, auth.makeInvite({ kind: "reset", role: user.role, name: user.name, userId: user.id, hours: 24 }));
+      return inviteAnswer(c, auth.makeInvite({ kind: "reset", role: user.role, name: user.name, userId: user.id, hours: 24, by: c.user.id }));
     }],
     "DELETE /api/logins/:id": ["admin", (c) => {
       if (Number(c.params.id) === c.user.id) throw new Problem(400, "You can't remove your own login.");
@@ -163,11 +165,13 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     /* The kitchen screen */
     "POST /api/pair/start": ["anyone", (c) => {
       for (const [k, p] of pairing) if (p.until < Date.now()) pairing.delete(k);
-      if (!pairLimit.take(c.address) || pairing.size >= 50) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
+      // Each door has its own share, so nobody on the internet can use up the codes the kitchen screen needs.
+      const waiting = [...pairing.values()].filter((p) => p.door === c.door).length;
+      if (!pairLimit.take(`${c.door} ${c.address}`) || waiting >= 30) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
       const secret = newToken();
       const chars = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
       const code = Array.from({ length: 6 }, () => chars[crypto.randomInt(chars.length)]).join("");
-      pairing.set(sha256(secret), { code, until: Date.now() + 10 * 60000 });
+      pairing.set(sha256(secret), { code, door: c.door, until: Date.now() + 10 * 60000 });
       return { secret, code };
     }],
     "POST /api/pair/check": ["anyone", (c) => {
@@ -387,11 +391,17 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           screen = store.get("select id, name, theme, last_seen from screens where token_hash = ?", sha256(token)) || null;
           if (screen && screen.last_seen < Date.now() - 60000) store.run("update screens set last_seen = ? where id = ?", Date.now(), screen.id);
         }
-        const cookie = (value, age) => response.setHeader("set-cookie", `${cookieName}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? "; Secure" : ""}`);
+        const cookie = (value, age, called = cookieName) => response.appendHeader("set-cookie", `${called}=${value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${age}${secure ? "; Secure" : ""}`);
+        const knownName = `${secure ? "__Host-" : ""}booboo-known`;
+        const remembered = door === "main" && auth.isKnown(cookies[knownName]);
+        const passedOn = Object.keys(request.headers).some((k) => k.startsWith("x-forwarded-") || k.startsWith("tailscale-"));
+        // Browsers keep to https for this name from now on.
+        if (secure) response.setHeader("strict-transport-security", "max-age=31536000");
         const forwarded = String(request.headers["x-forwarded-for"] || "").split(",").pop().trim();
         const c = {
           door, user, screen, token, key: token && sha256(token), origin, query: url.searchParams, params: {}, body: {},
-          address: door === "main" && net.isIP(forwarded) ? forwarded : request.socket.remoteAddress || "?",
+          address: addressKey(door === "main" && net.isIP(forwarded) ? forwarded : request.socket.remoteAddress || "?"),
+          remembered, known: remembered || (atServer && door === "main" && !passedOn), setKnown: (value) => cookie(value, 60 * 60 * 24 * 365, knownName),
           device: String(request.headers["user-agent"] || "").slice(0, 200),
           setCookie: (value) => cookie(value, 60 * 60 * 24 * 365), clearCookie: () => cookie("", 0),
         };
@@ -399,7 +409,6 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           if (who === "anyone") return;
           if (who === "window") {
             // Tailscale always says who it's passing on, so anything it brings in is refused here, whatever name it asks for.
-            const passedOn = Object.keys(request.headers).some((k) => k.startsWith("x-forwarded-") || k.startsWith("tailscale-"));
             if (door !== "main" || !atServer || passedOn || request.headers["x-booboohome-window"] !== "1") throw new Problem(404, "BooBooHome doesn't have that.");
             return;
           }

@@ -11,6 +11,10 @@ on:
   pull_request:
     paths: ["server/**", "installer/**", ".github/workflows/server.yml"]
   workflow_dispatch:
+    inputs:
+      from:
+        description: Only check that this released version (such as 0.3.0) can update itself to the newest
+        default: ""
 
 permissions:
   contents: read
@@ -65,7 +69,9 @@ jobs:
       - name: Build the installer
         run: ./installer/windows/build.ps1
       - name: Install it and use it
-        run: ./installer/windows/test-install.ps1
+        env:
+          FROM: ${{ inputs.from }}
+        run: ./installer/windows/test-install.ps1 -From "$env:FROM"
       # Pictures of the server's window, as Windows draws it, put in the log because artifact storage can be full.
       - name: Pictures of the window
         if: github.event_name == 'pull_request'

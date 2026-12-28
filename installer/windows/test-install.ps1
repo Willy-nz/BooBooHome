@@ -1,5 +1,9 @@
 # Installs BooBooHome on this (throwaway) Windows machine and uses it as a family would: first login, a kitchen screen, an update,
 # being locked out, the update button, and uninstalling. Fails on the first thing that's wrong. Not covered: a real Tailscale, a real photo frame.
+param(
+  # Start from this released version and press its real Update button, to check that people who have it can get the newest one.
+  [string]$From = ''
+)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $setup = (Get-ChildItem (Join-Path $root 'dist\windows\BooBooHomeSetup-*.exe') | Select-Object -First 1).FullName
@@ -10,10 +14,11 @@ $check = Join-Path $root 'server\test\live-check.js'
 $state = Join-Path $env:RUNNER_TEMP 'booboohome-check.json'
 
 function Assert([bool]$Right, [string]$What) { if (-not $Right) { throw "FAILED: $What" }; Write-Host "ok  $What" }
-function Install([string]$Label) {
+function Install([string]$Label, [string]$Exe = '') {
   $log = Join-Path $root "dist\windows\install-$Label.log"
-  $p = Start-Process $setup -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") -Wait -PassThru
-  if ($p.ExitCode -ne 0) { Get-Content (Join-Path $logs 'setup.log') -Tail 40 -ErrorAction SilentlyContinue | Out-Host; Get-Content $log -Tail 30 | Out-Host }
+  if ($Exe) { $run = $Exe } else { $run = $setup }
+  $p = Start-Process $run -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"") -Wait -PassThru
+  if ($p.ExitCode -ne 0) { Get-Content (Join-Path $env:ProgramData 'BooBooHome\setup-logs\setup.log') -Tail 40 -ErrorAction SilentlyContinue | Out-Host; Get-Content $log -Tail 30 | Out-Host }
   Assert ($p.ExitCode -eq 0) "$Label finishes (exit code $($p.ExitCode))"
 }
 function Check([string[]]$Arguments) { & node --disable-warning=ExperimentalWarning $check @Arguments; Assert ($LASTEXITCODE -eq 0) "live check: $($Arguments[0])" }
@@ -22,7 +27,36 @@ function Tool([string[]]$Arguments) {
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'scripts\tools.ps1') @Arguments -ResultFile $file | Out-Host
   return @([IO.File]::ReadAllLines($file))
 }
+function Get-Release([string]$Version) {
+  $exe = Join-Path $env:RUNNER_TEMP "BooBooHomeSetup-$Version.exe"
+  Invoke-WebRequest "https://github.com/Willy-nz/BooBooHome/releases/download/v$Version/BooBooHomeSetup-$Version.exe" -OutFile $exe
+  return $exe
+}
+function Get-Newest { $q = [Net.WebRequest]::CreateHttp('https://github.com/Willy-nz/BooBooHome/releases/latest'); $q.AllowAutoRedirect = $false; $q.UserAgent = 'BooBooHome-test'; $r = $q.GetResponse(); $to = $r.Headers['Location']; $r.Close(); return $to -replace '.*/v', '' }
+function Get-Running { return (Invoke-RestMethod 'http://localhost:8099/api/health').version }
 try {
+  if ($From) {
+    Install "released-$From" (Get-Release $From)
+    Check @('first', (Tool @('-Action', 'setup'))[2], $state)
+    $newest = Get-Newest
+    Check @('update', $state, $newest)
+    for ($i = 0; $i -lt 60 -and (Get-Process 'BooBooHomeSetup*' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
+    Assert ((Get-Running) -eq $newest) "pressing the button in $From gets $newest"
+    Check @('again', $state)
+    Write-Host 'All of it works.'
+    exit 0
+  }
+
+  # People already have the newest release: this build has to take over its data.
+  $newest = Get-Newest
+  Install "released-$newest" (Get-Release $newest)
+  Check @('first', (Tool @('-Action', 'setup'))[2], $state)
+  Install 'over-the-release'
+  Check @('again', $state)
+  $p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+  for ($i = 0; $i -lt 60 -and ((Get-Service BooBooHome -ErrorAction SilentlyContinue) -or (Test-Path (Join-Path $app 'unins000.exe'))); $i++) { Start-Sleep -Seconds 1 }
+  Remove-Item (Join-Path $env:ProgramData 'BooBooHome') -Recurse -Force
+
   Install 'first-install'
   $service = Get-CimInstance Win32_Service -Filter "Name='BooBooHome'"
   Assert ($service.State -eq 'Running' -and $service.StartMode -eq 'Auto') 'the service is running and starts by itself'
@@ -67,7 +101,6 @@ try {
 
   # The real button, the real scheduled task and a real download from GitHub: the installed copy is told it's an old version,
   # so GitHub's newest release counts as an update.
-  $newest = ([Net.WebRequest]::CreateHttp('https://github.com/Willy-nz/BooBooHome/releases/latest') | ForEach-Object { $_.AllowAutoRedirect = $false; $_.UserAgent = 'BooBooHome-test'; $r = $_.GetResponse(); $r.Headers['Location']; $r.Close() }) -replace '.*/v', ''
   $package = Join-Path $app 'app\package.json'
   function Set-OldVersion { [IO.File]::WriteAllText($package, ((Get-Content $package -Raw) -replace '"version": "[\d.]+"', '"version": "0.0.1"')); Restart-Service BooBooHome -Force; Start-Sleep -Seconds 5 }
   $mine = (Get-Content $package -Raw | ConvertFrom-Json).version
@@ -79,15 +112,29 @@ try {
   & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $app 'scripts\updater.ps1') -TestFailure | Out-Host
   $status = Get-Content (Join-Path $env:ProgramData 'BooBooHome\update-status\status.json') -Raw | ConvertFrom-Json
   Assert ($status.state -eq 'failed' -and $status.message -match 'version 0\.0\.1 was put back') "a failed update goes back: $($status.message)"
-  Assert ((Invoke-RestMethod 'http://localhost:8099/api/health').version -eq '0.0.1') 'and the old version is running'
+  Assert ((Get-Running) -eq '0.0.1') 'and the old version is running'
   Check @('again', $state)
 
-  Check @('update', $state, $newest)
+  # Links left where the service can write, as someone who had broken into it might: an update mustn't follow them.
+  $target = Join-Path $env:RUNNER_TEMP 'not-ours'
+  New-Item -ItemType Directory -Force -Path $target | Out-Null
+  Set-Content (Join-Path $target 'keep.txt') 'keep'
+  $before = (& icacls.exe $target) -join "`n"
+  foreach ($place in @('data\photos\link', 'logs\link', 'tmp\link')) { & cmd.exe /c mklink /J (Join-Path $env:ProgramData "BooBooHome\$place") $target | Out-Null }
+  Install 'with-links'
+  Assert (((& icacls.exe $target) -join "`n") -eq $before -and (Test-Path (Join-Path $target 'keep.txt'))) 'an update leaves alone what a planted link points to'
+  Assert (-not (Test-Path (Join-Path $env:ProgramData 'BooBooHome\data\photos\link'))) 'and takes the link out'
+  Check @('again', $state)
+  Set-OldVersion
+
+  # When the newest release is older than this build it may not open this build's data; then it has to go back, with nothing lost.
+  $how = if ($mine -eq $newest) { 'update' } else { 'update-or-back' }
+  Check @($how, $state, $newest)
   Assert ((Get-Service BooBooHome).Status -eq 'Running') 'the service is running after the update'
   Check @('again', $state)
   for ($i = 0; $i -lt 60 -and (Get-Process 'BooBooHomeSetup*' -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
   Install 'back-to-this-build'
-  Assert ((Invoke-RestMethod 'http://localhost:8099/api/health').version -eq $mine) "this build ($mine) is back for the rest"
+  Assert ((Get-Running) -eq $mine) "this build ($mine) is back for the rest"
 
   $p = Start-Process (Join-Path $app 'unins000.exe') -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
   for ($i = 0; $i -lt 30 -and (Get-Service BooBooHome -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Seconds 1 }
@@ -99,8 +146,6 @@ try {
   Check @('again', $state)
   Write-Host 'All of it works.'
 } catch {
-  $keep = Join-Path $root 'dist\windows\logs'
-  Copy-Item -Recurse $logs $keep -Force -ErrorAction SilentlyContinue
-  Get-ChildItem $logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 30 | Out-Host }
+  Get-ChildItem $logs, (Join-Path $env:ProgramData 'BooBooHome\setup-logs') -File -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "--- $($_.Name)"; Get-Content $_.FullName -Tail 30 | Out-Host }
   throw
 }
