@@ -13,6 +13,7 @@ const { makeWeather } = require("./weather");
 const { makePhotos } = require("./photos");
 const { makeUpdates } = require("./updates");
 const { makeMusic } = require("./music");
+const { makeMonitor } = require("./monitor");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
@@ -65,6 +66,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
   const photos = makePhotos(store);
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
+  const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
   const pairing = new Map(); // secret hash -> { code, until, token }
@@ -94,13 +96,13 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }
   };
 
-  /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen), "update" (an admin or a linked screen). ---- */
+  /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen), "house" (an admin or a linked screen). ---- */
   const routes = {
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: updates.ready() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [] };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
 
@@ -296,8 +298,9 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
 
     /* Updates */
-    "GET /api/update": ["update", (c) => updates.view({ again: c.query.get("again") === "1" })],
-    "POST /api/update": ["update", async () => {
+    "GET /api/monitor": ["house", () => monitor.view()],
+    "GET /api/update": ["house", (c) => updates.view({ again: c.query.get("again") === "1" })],
+    "POST /api/update": ["house", async () => {
       await updates.start();
       return updates.view();
     }],
@@ -412,8 +415,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
             if (door !== "main" || !atServer || passedOn || request.headers["x-booboohome-window"] !== "1") throw new Problem(404, "BooBooHome doesn't have that.");
             return;
           }
-          if (!user && !((who === "family" || who === "update") && screen)) throw new Problem(401, "Sign in to BooBooHome first.", "signed_out");
-          if ((who === "admin" || who === "update") && user && user.role !== "admin") throw new Problem(403, "Only a parent login set as admin can change this.");
+          if (!user && !((who === "family" || who === "house") && screen)) throw new Problem(401, "Sign in to BooBooHome first.", "signed_out");
+          if ((who === "admin" || who === "house") && user && user.role !== "admin") throw new Problem(403, "Only a parent login set as admin can change this.");
         };
 
         if (url.pathname === "/api/live" && request.method === "GET") {
@@ -507,11 +510,13 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     calendar,
     weather,
     updates,
+    monitor,
     music,
     main: http.createServer(limits, handler("main")),
     home: http.createServer(limits, handler("home")),
     close() {
       timers.forEach(clearInterval);
+      monitor.close();
       dropClients(() => true);
     },
   };

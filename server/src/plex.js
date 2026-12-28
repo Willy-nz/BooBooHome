@@ -86,13 +86,14 @@ function makePlex(store, { fetch, version }) {
     if (!/^\d{1,12}$/.test(String(input))) throw new Problem(400, "That isn't something in Plex.");
     return String(input);
   };
+  function keepArt(key, thumb) {
+    if (art.size > 5000) art.delete(art.keys().next().value);
+    art.set(key, thumb);
+  }
   function item(entry) {
     const thumb = entry.thumb || entry.composite || entry.parentThumb || entry.grandparentThumb;
     const key = String(entry.ratingKey);
-    if (thumb) {
-      if (art.size > 5000) art.delete(art.keys().next().value);
-      art.set(key, thumb);
-    }
+    if (thumb) keepArt(key, thumb);
     return { id: key, kind: entry.type, title: entry.title || "", artist: entry.type === "artist" ? "" : entry.originalTitle || entry.grandparentTitle || entry.parentTitle || "", album: entry.type === "track" ? entry.parentTitle || "" : "", seconds: Math.round((entry.duration || 0) / 1000), art: Boolean(thumb), songs: entry.leafCount || 0 };
   }
   const items = (c) => (c.Metadata || []).map(item);
@@ -185,6 +186,45 @@ function makePlex(store, { fetch, version }) {
       const part = media && media.Part && media.Part[0];
       if (!part || !/^\/library\/parts\/\d+\/\d+\/[^?#]+$/.test(part.key) || part.key.includes("..")) throw new Problem(404, "That song isn't in Plex any more.");
       return { type: PLAYS[String(part.container || media.container).toLowerCase()] || "application/octet-stream", reply: await get(part.key, { stream: true, headers: { accept: "*/*", ...(range ? { range } : {}) } }) };
+    },
+    /** Whether Plex is answering, linked or not. */
+    async running() {
+      try {
+        const r = await fetch(`${link() ? link().url : "http://127.0.0.1:32400"}/identity`, { headers: { accept: "application/json" }, redirect: "error", signal: AbortSignal.timeout(6000) });
+        const machine = r.ok && (await r.json()).MediaContainer.machineIdentifier;
+        return Boolean(machine && (!link() || machine === link().id));
+      } catch {
+        return false;
+      }
+    },
+    /** What everyone is watching or playing now, or null if this link isn't allowed to know. */
+    async streams() {
+      const l = link();
+      let list;
+      try {
+        const r = await fetch(`${l.url}/status/sessions`, { headers: headers(store.unseal(l.token)), redirect: "error", signal: AbortSignal.timeout(8000) });
+        if (!r.ok) return null;
+        list = ((await r.json()).MediaContainer || {}).Metadata || [];
+      } catch {
+        return null;
+      }
+      return list.slice(0, 30).map((e) => {
+        const player = e.Player || {};
+        const change = e.TranscodeSession;
+        const live = String(e.live) === "1" || e.live === true;
+        const track = e.type === "track";
+        const picture = /^\d{1,12}$/.test(String(e.ratingKey)) && (track ? [e.thumb, e.parentThumb] : [e.grandparentThumb, e.thumb]).find((t) => /^\/[A-Za-z0-9/_:.-]+$/.test(t || ""));
+        if (picture) keepArt(String(e.ratingKey), picture);
+        const episode = e.type === "episode" && !live && e.parentIndex !== undefined && e.index !== undefined ? `Season ${e.parentIndex}, episode ${e.index}` : "";
+        return {
+          title: String((!track && e.grandparentTitle) || e.title || "Something"), about: [episode, track ? e.grandparentTitle : e.grandparentTitle ? e.title : e.year].filter(Boolean).join(", "),
+          kind: live ? "Live TV" : { movie: "Movie", episode: "TV show", track: "Music", photo: "Photo" }[e.type] || "Video",
+          who: String((e.User && e.User.title) || ""), where: String(player.title || player.product || ""), away: ["0", "false"].includes(String(player.local)),
+          paused: player.state === "paused", at: Math.round((e.viewOffset || 0) / 1000), seconds: live ? 0 : Math.round((e.duration || 0) / 1000),
+          // Changing the picture is the heavy work; changing only the sound is light.
+          converting: Boolean(change && change.videoDecision === "transcode"), art: picture ? `/api/music/art/${e.ratingKey}` : null,
+        };
+      });
     },
     async picture(key) {
       if (!art.has(id(key))) items(await ask(`/library/metadata/${key}`));

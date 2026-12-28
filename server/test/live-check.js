@@ -51,6 +51,14 @@ async function join(link, password) {
     await b("POST", "/api/sign-in", { username: "tester", password: saved.password, code: saved.backupCodes.pop() });
     assert.equal((await b("GET", "/api/state")).people[0].name, "Rex");
     assert.equal((await b("GET", `/api/events?from=${today()}&to=${addDays(today(), 3)}`)).events[0].title, "Vet");
+    // A released version from before the monitor can be the one running here.
+    const m = await b("GET", "/api/monitor").catch((e) => { if (!/ 404 /.test(e.message)) throw e; return null; });
+    console.log(`Monitor: ${JSON.stringify(m)}`);
+    if (m) {
+      assert.ok(m.computer.memory.total > 1e9 && m.computer.memory.used > 0 && m.computer.memory.used < m.computer.memory.total);
+      assert.ok(m.computer.cpu === null || (m.computer.cpu >= 0 && m.computer.cpu <= 100));
+      assert.deepEqual(m.services.map((s) => s.state), ["down", "down", "down"]); // none of them is on the test computer
+    }
     fs.writeFileSync(a, JSON.stringify(saved));
   } else if (what === "reset") {
     const password = "a different long password";

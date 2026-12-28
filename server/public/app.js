@@ -236,6 +236,7 @@
     S.sub = null;
     window.scrollTo(0, 0);
     draw();
+    if (page === "server") loadMonitor();
     if (page === "music") { loadNow().then(function () { drawMusic(); }); if (S.state.music.plex.linked) loadList(); }
   }
 
@@ -688,11 +689,64 @@
     loadNow().then(function () { M.busy = false; M.at = Date.now(); if (strip(was) !== strip(JSON.stringify([M.now, M.problem])) && !over.firstChild) drawMusic(); });
   }, 1000);
 
+  /* ---- The server: Plex, Tohyee, Tohyee TV, and how busy the computer is ---- */
+  const V = { now: null, problem: "", at: 0, busy: false };
+  function mayMonitor() { return Boolean(S.state && (S.state.screen || (S.state.me && S.state.me.role === "admin"))); }
+  async function loadMonitor() {
+    if (V.busy) return;
+    V.busy = true;
+    try { V.now = await api("GET", "/api/monitor"); V.problem = ""; } catch (e) { note(e); V.problem = e.message; }
+    V.busy = false;
+    V.at = Date.now();
+    if (S.page === "server" && !over.firstChild && !dragging) {
+      const box = document.getElementById("smon");
+      const at = box ? box.scrollTop : 0;
+      draw();
+      const next = document.getElementById("smon");
+      if (next) next.scrollTop = at;
+    }
+  }
+  function bar(part, label) {
+    const fill = h("i", {});
+    fill.style.width = Math.max(0, Math.min(100, part)) + "%";
+    return h("div", { class: "bar", role: "img", "aria-label": label + " " + Math.round(part) + "%" }, fill);
+  }
+  function howLong(mins) {
+    const n = mins < 60 ? Math.max(1, Math.round(mins)) : mins < 2880 ? Math.round(mins / 60) : Math.round(mins / 1440);
+    return n + (mins < 60 ? " minute" : mins < 2880 ? " hour" : " day") + (n === 1 ? "" : "s");
+  }
+  function stamp(ms) { const d = new Date(ms + S.skew); return (iso(d) === today() ? "" : sayDate(iso(d)) + ", ") + clockTime(d) + (d.getHours() < 12 ? " am" : " pm"); }
+  function streamRow(x) {
+    const left = x.seconds ? Math.max(0, Math.round((x.seconds - x.at) / 60)) : 0;
+    return h("div", { class: "row stream" }, cover(x.art, "tiny"), h("div", { class: "grow" }, h("p", { class: "one" }, h("b", {}, x.title)), x.about ? h("p", { class: "small one" }, x.about) : null,
+      h("p", { class: "small q" }, [x.kind, x.who, x.where ? "on " + x.where : "", x.away ? "away from home" : "", x.paused ? "paused" : left ? left + " min left" : ""].filter(Boolean).join(" · ")),
+      x.converting ? h("p", { class: "small q" }, "Converting the picture, which works the computer harder") : null,
+      x.seconds ? bar(x.at / x.seconds * 100, "How far through") : null));
+  }
+  function serverBody() {
+    const m = V.now;
+    if (!m) return h("div", { class: "smon", id: "smon" }, h("section", { class: "card full" }, h("p", {}, V.problem || "Having a look…")));
+    const c = m.computer;
+    const gb = function (n) { return (n / 1073741824).toFixed(1); };
+    const mem = c.memory.used / c.memory.total * 100;
+    const meter = function (name, part, about) { return h("section", { class: "card col" }, h("div", { class: "row" }, h("div", { class: "grow" }, bigger(name, 1.4)), bigger(part === null ? "…" : Math.round(part) + "%", 1.4)), bar(part || 0, name), h("p", { class: "q" }, about)); };
+    return h("div", { class: "smon", id: "smon" }, V.problem ? h("p", { class: "warn small full" }, V.problem + " This may be out of date.") : null,
+      m.services.map(function (s) {
+        const up = s.state === "up";
+        return h("section", { class: "card col" + (s.id === "plex" ? " full" : "") }, h("div", { class: "row" }, h("i", { class: "light " + s.state }), h("div", { class: "grow" }, bigger(s.name, 1.4), h("p", { class: up ? "q" : "" }, s.about + (!up && s.since ? ", since " + stamp(s.since) : "")))), s.streams && s.streams.length ? s.streams.map(streamRow) : null);
+      }),
+      meter("CPU", c.cpu, c.cpu === null ? "Measuring" : c.cpu >= 90 ? "Flat out" : c.cpu >= 65 ? "Busy" : "Fine"),
+      meter("RAM", mem, gb(c.memory.used) + " of " + gb(c.memory.total) + " GB in use"),
+      h("p", { class: "small q full" }, "The computer has been on for " + howLong(c.upMinutes) + ". This page keeps itself up to date."));
+  }
+  setInterval(function () { if (S.page === "server" && mayMonitor() && !document.hidden && Date.now() - V.at > 4500) loadMonitor(); }, 1000);
+
   /* ---- The kitchen screen ---- */
   function knav() {
     const items = [["photo", "Photos"], ["home", "Home"], ["week", "Week"]];
     if (musicOn()) items.push(["music", "Music"]);
     if (S.state.tohyee.linked && S.state.tohyee.summary) items.push(["business", shortName(S.state.tohyee.organisation || "Business")]);
+    items.push(["server", S.state.stopped && S.state.stopped.length ? [h("i", { class: "light down" }), " Server"] : "Server"]);
     return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
   function kpage(title, body, actions, strip) {
@@ -784,6 +838,7 @@
       if (cols.length > 6) table.style.minWidth = 5 + cols.length * 8.5 + "rem";
       return kpage(weekWord(S.start), h("div", { class: "wk" }, table), [button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })]);
     },
+    server: function () { return kpage("Server", serverBody(), null); },
     music: function () { return kpage("Music", musicBody(), null); },
     business: function () { return kpage(S.state.tohyee.organisation || "Business", businessCards(), null); },
   };
@@ -861,6 +916,7 @@
         shown.length ? h("div", { class: "photos" }, shown.map(function (p) { return button("", h("img", { src: "/photos/" + p.id + ".jpg", alt: "Photo added by " + p.addedBy, loading: "lazy" }), function () { photoSheet(p); }); })) : h("p", { class: "q" }, "None yet."),
         S.photos.length > shown.length ? button("btn2 wide", "Show more", function () { S.more = (S.more || 60) + 60; draw(); }) : null);
     },
+    server: function () { return ppage("Server", button("btn2", "Back", function () { go("more"); }), serverBody()); },
     music: function () { return ppage("Music", null, musicBody()); },
     more: function () {
       const admin = S.state.me.role === "admin";
@@ -875,7 +931,7 @@
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet)) : null,
         s.tohyee.linked && s.tohyee.summary ? h("section", { class: "card" }, item(shortName(s.tohyee.organisation || "Business"), "Orders and jobs", function () { sheet(s.tohyee.organisation, businessCards()); })) : null,
-        h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
+        h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("Server", s.stopped && s.stopped.length ? s.stopped.join(" and ") + (s.stopped.length > 1 ? " have" : " has") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }) : null, admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),
         s.weather || s.household.place ? h("p", { class: "small q" }, "Weather from Open-Meteo.com (CC BY 4.0)") : null);
     },

@@ -83,7 +83,7 @@ async function sonos(names) {
 /** The Plex website and a Plex server, as a fetch. Songs 101 to 103 play as they are; 104 needs converting. */
 function plex({ pictures = null } = {}) {
   const TOKEN = "plex-secret-token";
-  const p = { calls: [], signedIn: false, refuse: false, TOKEN, SONG: Buffer.from("0123456789".repeat(400)) };
+  const p = { streams: [], calls: [], signedIn: false, refuse: false, TOKEN, SONG: Buffer.from("0123456789".repeat(400)) };
   const album = (id, title, artist) => ({ ratingKey: String(id), type: "album", title, parentTitle: artist, thumb: `/library/metadata/${id}/thumb/1`, leafCount: 4 });
   const albums = [album(10, "Paper Boats & Rain", "The Made Ups"), album(11, "Kitchen Dancing", "Nobody Real"), album(12, "Slow Sunday", "Pretend Trio"), album(13, "Blue Wheelbarrow", "The Made Ups"), album(14, "Tide Songs", "Imaginary Coast"), album(15, "Little Lanterns", "Nobody Real"), album(16, "Paddock Radio", "Pretend Trio"), album(17, "Goodnight, Gumboots", "Imaginary Coast")];
   const track = (id, title, container, codec, rate = 44100, bits) => ({ ratingKey: String(id), type: "track", title, parentTitle: "Paper Boats & Rain", grandparentTitle: "The Made Ups", duration: 200000, parentThumb: "/library/metadata/10/thumb/1", Media: [{ container, audioCodec: codec, audioChannels: 2, Part: [{ key: `/library/parts/${id}/1/file.${container}`, container, Stream: [{ streamType: 2, samplingRate: rate, bitDepth: bits }] }] }] });
@@ -105,6 +105,7 @@ function plex({ pictures = null } = {}) {
     if (u.pathname === "/identity") return json({ MediaContainer: { machineIdentifier: "machine1" } });
     if (token !== TOKEN || p.refuse) return json({}, 401);
     const list = (Metadata) => json({ MediaContainer: { size: Metadata.length, Metadata } });
+    if (u.pathname === "/status/sessions") return p.noSessions ? json({}, 403) : list(p.streams);
     if (u.pathname === "/library/sections") return json({ MediaContainer: { Directory: [{ key: "1", type: "movie" }, { key: "5", type: "artist" }] } });
     if (u.pathname === "/library/sections/5/all") {
       const q = (u.searchParams.get("title") || "").toLowerCase();

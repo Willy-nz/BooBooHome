@@ -152,4 +152,12 @@ label.f>span{display:block;margin-bottom:.3rem}
 .wide-screen .music{flex-direction:row}.wide-screen .music>*+*{margin:0 0 0 1rem}
 .wide-screen .mnow{width:25rem;align-self:flex-start}
 .phone .mkey{width:2.9rem;height:2.9rem}.phone .mbar .mkeys>*+*{margin-left:.4rem}
+/* The server */
+.light{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:#4F8A5B;flex:none}
+.light.down,.light.trouble{background:#C0703A}
+.bar{height:.55rem;border-radius:99px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--dark)}
+.stream{border-top:1.5px solid var(--soft);padding-top:.75rem;align-items:flex-start}.stream .bar{margin-top:.4rem;height:.35rem}
+.smon{display:grid;grid-template-columns:minmax(0,1fr);grid-gap:.8rem}
+.kitchen .smon{flex:1;min-height:0;overflow-y:auto;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}
+.kitchen .smon .full{grid-column:1/-1}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
