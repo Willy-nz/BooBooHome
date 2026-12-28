@@ -155,10 +155,15 @@
       return join ? joinPage(join[1]) : signInPage();
     }
     if (!S.start) S.start = today();
+    if (S.page === "business" && !hasBusiness()) S.page = "";
     if (!S.page) S.page = atScreen() ? "photo" : "today";
     await Promise.all([loadEvents(), loadWeather(), loadPhotos()]);
     startLive();
     draw();
+    if (state.me && location.hash === "#reports") {
+      history.replaceState(null, "", "/");
+      doing(reportsSheet)();
+    }
   }
   async function loadEvents() {
     const start = S.start;
@@ -172,6 +177,7 @@
   }
   async function loadWeather() { try { S.weather = (await api("GET", "/api/weather")).weather; } catch (e) { note(e); } }
   async function loadPhotos() { try { S.photos = (await api("GET", "/api/photos")).photos; } catch (e) { note(e); } }
+  async function loadReports() { try { S.reports = await api("GET", "/api/reports"); } catch (e) { note(e); } }
   function note(e) { if (e.code === "signed_out") setTimeout(load, 0); }
 
   let live = null;
@@ -189,6 +195,12 @@
       if (e.data === "events") await loadEvents();
       else if (e.data === "weather") await loadWeather();
       else if (e.data === "photos") await loadPhotos();
+      else if (e.data === "reports") {
+        if (!S.reports) return;
+        S.reportsAt = Date.now();
+        await loadReports();
+        if (S.page !== "business") return;
+      }
       else if (e.data === "music") {
         if (!S.state.music.speakers) return load();
         await loadNow();
@@ -229,8 +241,11 @@
     fit();
     const pages = atScreen() ? kitchen : phone;
     const scroll = window.pageYOffset;
+    const list = app.querySelector(".kitchen .reports");
+    const down = list ? list.scrollTop : 0;
     clear(app).appendChild((pages[S.page] || pages.home || pages.today)());
     window.scrollTo(0, scroll);
+    if (down && app.querySelector(".kitchen .reports")) app.querySelector(".kitchen .reports").scrollTop = down;
   }
   function go(page) {
     S.page = page;
@@ -746,7 +761,7 @@
   function knav() {
     const items = [["photo", "Photos"], ["home", "Home"], ["week", "Week"]];
     if (musicOn()) items.push(["music", "Music"]);
-    if (S.state.tohyee.linked && S.state.tohyee.summary) items.push(["business", shortName(S.state.tohyee.organisation || "Business")]);
+    if (hasBusiness()) items.push(["business", shortName(businessName())]);
     items.push(["server", S.state.stopped && S.state.stopped.length ? [h("i", { class: "light down" }), " Server"] : "Server"]);
     return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
@@ -841,7 +856,7 @@
     },
     server: function () { return kpage("Server", serverBody(), null); },
     music: function () { return kpage("Music", musicBody(), null); },
-    business: function () { return kpage(S.state.tohyee.organisation || "Business", businessCards(), null); },
+    business: function () { return kpage(businessName(), businessCards(), null); },
   };
   function sized(node, width) { node.style.width = width; return node; }
   function greeting() { const x = now().getHours(); return x < 12 ? "Good morning" : x < 17 ? "Good afternoon" : "Good evening"; }
@@ -856,13 +871,73 @@
     const later = S.near ? S.near.events.filter(function (e) { return e.date > addDays(t, 6); }).slice(0, 3) : [];
     return h("section", { class: "card col" }, h("p", { class: "q" }, "After that"), later.length ? later.map(function (e) { return h("p", {}, h("b", {}, DAYS[parse(e.date).getDay()] + " " + parse(e.date).getDate() + " "), e.title); }) : h("p", {}, "Nothing else in the next fortnight."));
   }
+  function hasBusiness() { return Boolean(S.state.reports.picked || (S.state.tohyee.linked && S.state.tohyee.summary)); }
+  function businessName() { return S.state.tohyee.organisation || S.state.reports.organisation || "Business"; }
+  function count(value, label) { return h("section", { class: "card" }, bigger(String(value), 2.6), h("p", {}, label)); }
   function businessCards() {
-    const s = S.state.tohyee.summary;
-    if (!s) return h("div", { class: "col grow" }, h("p", {}, "Nothing to show yet."));
-    const w = s.workshop;
-    const list = [["Orders to send", s.ordersToSend]].concat(w ? [["Jobs due today", w.dueToday], ["Jobs running late", w.late], ["Jobs open", w.open], ["Kits out with customers", w.kitsOut], ["Away at suppliers", w.awayAtSuppliers], ["Finished this week", w.finishedThisWeek]] : []);
-    return h("div", { class: "col grow" }, h("div", { class: "pair" }, list.map(function (x) { return h("section", { class: "card" }, bigger(String(x[1]), 2.6), h("p", {}, x[0])); })), h("p", { class: "small q" }, "From Tohyee. Counts only, never customers or money."));
+    const picked = S.state.reports.picked;
+    if (picked && Date.now() - (S.reportsAt || 0) > 60000) {
+      const was = JSON.stringify(S.reports);
+      S.reportsAt = Date.now();
+      loadReports().then(function () { if (S.page === "business" && JSON.stringify(S.reports) !== was) draw(); });
+    }
+    const s = S.state.tohyee.linked ? S.state.tohyee.summary : null;
+    const w = s && s.workshop;
+    let week = 0;
+    if (S.near && S.near.jobsDue) for (let i = 0; i < 7; i += 1) week += jobsOn(S.near, addDays(today(), i));
+    const jobs = w ? [[week, "Jobs due in the next 7 days"], [w.dueToday, "Jobs due today"], [w.late, "Jobs running late"], [w.open, "Jobs open"], [w.kitsOut, "Kits out with customers"], [w.awayAtSuppliers, "Away at suppliers"], [w.finishedThisWeek, "Finished this week"]] : [];
+    // With a report on the page, only the jobs it can't show, so nothing is counted twice.
+    const list = !s ? [] : picked ? jobs.slice(0, 1).concat(jobs.slice(2, 5)) : [[s.ordersToSend, "Orders to send"]].concat(jobs);
+    const r = S.reports;
+    return h("div", { class: "reports" },
+      r && r.problem ? h("p", { class: "warn small" }, r.problem) : null,
+      picked && !r ? h("p", { class: "q" }, "Getting your reports…") : null,
+      r ? r.reports.map(report) : null,
+      list.length ? h("section", {}, picked ? h("h2", { class: "t rhead" }, "Jobs") : null, h("div", { class: "rgrid" }, list.map(function (x) { return count(x[0], x[1]); }))) : null,
+      !picked && !s ? h("p", {}, "Nothing to show yet.") : null,
+      h("p", { class: "small q" }, "From Tohyee." + (r && r.hidden ? " Dollar amounts are left out here." : !picked ? " Counts only, never customers or money." : "")));
   }
+  function report(r) {
+    const some = r.tiles.length;
+    return h("section", {}, h("h2", { class: "t rhead" }, r.name + (r.page ? ": " + r.page : "")), h("p", { class: "small q rwhen" }, "Checked " + agoWords(r.at)),
+      r.gone ? h("p", { class: "card" }, "This report isn't shared with BooBooHome any more. Pick again under Tohyee reports.") : null,
+      some ? reportRows(r.tiles) : r.gone ? null : h("p", { class: "card" }, "Nothing on this page can show here."),
+      r.elsewhere ? h("p", { class: "small q" }, r.elsewhere + (r.elsewhere === 1 ? " more part of it only shows" : " more parts of it only show") + " in Tohyee.") : null);
+  }
+  /** Numbers that sit together share a row evenly, however many are left once money is out. */
+  function reportRows(tiles) {
+    const rows = [];
+    tiles.forEach(function (x) {
+      const small = x.kind === "numbers";
+      const last = rows[rows.length - 1];
+      if (last && last.small === small) last.tiles.push(x);
+      else rows.push({ small: small, tiles: [x] });
+    });
+    return h("div", { class: "rrows" }, rows.map(function (row) { return h("div", { class: "rgrid" + (row.small && row.tiles.length % 4 === 3 ? " three" : row.small && row.tiles.length === 2 ? " pairs" : "") }, row.tiles.map(reportTile)); }));
+  }
+  function agoWords(at) {
+    const d = new Date(at + S.skew);
+    return iso(d) === today() ? "at " + clockTime(d) + (d.getHours() < 12 ? " am" : " pm") : sayDate(iso(d));
+  }
+  function reportTile(x) {
+    const head = [h("p", {}, h("b", {}, x.title)), x.about ? h("p", { class: "small q" }, x.about) : null];
+    if (x.kind === "numbers") {
+      return h("section", { class: "card" }, x.items.map(function (i, n) { return [bigger(i.value, 2.6), x.items.length > 1 ? h("p", {}, i.label) : n === 0 ? head[0] : null, i.before ? h("p", { class: "small q" }, i.before) : null]; }), x.items.length > 1 ? head : head[1]);
+    }
+    if (x.kind === "trouble") return h("section", { class: "card" }, head, h("p", { class: "q" }, "Tohyee couldn't work this one out."));
+    const more = x.more ? h("p", { class: "small q" }, "and " + x.more + " more in Tohyee") : null;
+    if (x.kind === "table") {
+      return h("section", { class: "card full" }, head, h("table", { class: "rtable" }, h("thead", {}, h("tr", {}, x.heads.map(function (c) { return h("th", { class: c.figure ? "fig" : "" }, c.words); }))),
+        h("tbody", {}, x.rows.map(function (row) { return h("tr", {}, row.map(function (cell, i) { return h("td", { class: x.heads[i].figure ? "fig" : "" }, cell); })); }))), more);
+    }
+    if (!x.series[0].points.length) return h("section", { class: "card two" }, head, h("p", { class: "q" }, "Nothing yet."));
+    return h("section", { class: "card two" }, head, x.series.map(function (s) {
+      return [x.series.length > 1 ? h("p", { class: "small rname" }, s.label) : null, x.kind === "columns"
+        ? h("div", { class: "rcols" }, s.points.map(function (p) { return h("div", {}, h("span", { class: "small" }, p.value), sizedBar(p.share, "height"), h("span", { class: "small q" }, p.name)); }))
+        : h("div", { class: "rbars" }, s.points.map(function (p) { return h("div", {}, h("div", { class: "row" }, h("span", { class: "grow" }, p.name), h("b", {}, p.value)), h("div", { class: "bar" }, sizedBar(p.share, "width"))); }))];
+    }), x.kind === "columns" ? null : more);
+  }
+  function sizedBar(share, way) { const i = h("i", {}); i.style[way] = way === "height" ? share * 7 + "rem" : share * 100 + "%"; return i; }
   function showPhoto(holder, src) {
     const img = new Image();
     img.alt = "";
@@ -922,12 +997,14 @@
           item("Logins", "Add someone's phone", doing(loginsSheet)),
           item("Weather", s.household.place || "Pick your town", placeSheet),
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
+          item("Tohyee reports", s.reports.linked ? s.reports.picked + " picked" : "Show a report from Analytics", doing(reportsSheet)),
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet)) : null,
-        s.tohyee.linked && s.tohyee.summary ? h("section", { class: "card" }, item(shortName(s.tohyee.organisation || "Business"), "Orders and jobs", function () { sheet(s.tohyee.organisation, businessCards()); })) : null,
+        hasBusiness() ? h("section", { class: "card" }, item(shortName(businessName()), s.reports.picked ? "Reports, orders and jobs" : "Orders and jobs", function () { go("business"); })) : null,
         h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("Server", s.stopped && s.stopped.length ? s.stopped.join(" and ") + (s.stopped.length > 1 ? " have" : " has") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }) : null, admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),
         s.weather || s.household.place ? h("p", { class: "small q" }, "Weather from Open-Meteo.com (CC BY 4.0)") : null);
     },
+    business: function () { return ppage(businessName(), null, businessCards()); },
   };
 
   /** One thing at a time to finish setting up, for the person who set it up. */
@@ -1217,6 +1294,38 @@
       h("form", { class: "col", onsubmit: doing(async function () { const r = await api("POST", "/api/tohyee", { url: url.value, key: key.value }); closeSheet(); await load(); toast("Linked to " + r.organisation + "."); }) }, field("Tohyee's address", url), field("Screen key", key), h("button", { type: "submit", class: "btn wide" }, "Link it")),
       h("p", { class: "small q" }, "Leave the address as it is if Tohyee is on the same server. Everyone in that organisation sees family events you add. Events already in BooBooHome stay here."));
   }
+  /** Sign in to Tohyee once, then tick what to show. */
+  async function reportsSheet() {
+    const r = await api("GET", "/api/reports/choices");
+    if (!r.linked || r.signedOut) {
+      const address = h("input", { type: "url", value: "http://localhost:3000", autocomplete: "off" });
+      return void sheet("Tohyee reports", h("p", {}, r.signedOut ? "Tohyee has signed BooBooHome out. Sign in again and your picks come back." : "Sign in to Tohyee once, then pick the reports to show."),
+        r.linked || r.tohyee ? null : field("Tohyee's address", address),
+        button("btn wide", "Link Tohyee reports", doing(async function () { location.href = (await api("POST", "/api/reports/start", r.linked || r.tohyee ? {} : { address: address.value })).go; })),
+        r.linked ? unlinkReports() : null,
+        h("p", { class: "small q" }, "BooBooHome can only read reports that login can open. It can't change anything."));
+    }
+    const picked = {};
+    r.picks.forEach(function (k) { picked[k] = true; });
+    const tick = function (label, on, act) { return h("label", { class: "tick link row" }, h("input", { type: "checkbox", checked: on, onchange: function (e) { act(e.target.checked); } }), h("span", { class: "grow" }, label)); };
+    let money = r.money;
+    sheet("Tohyee reports", r.organisations.length ? null : h("p", {}, "That login can't open any reports yet. Make or share one in Tohyee, then come back."),
+      r.organisations.map(function (o) {
+        return h("section", { class: "card" }, h("p", { class: "q small" }, o.name), o.reports.map(function (x) {
+          return x.pages.length === 1 ? tick(x.name, picked[x.pages[0].key], function (on) { picked[x.pages[0].key] = on; })
+            : h("details", { open: x.pages.some(function (p) { return picked[p.key]; }) }, h("summary", {}, x.name, h("span", { class: "q small" }, " · " + x.pages.length + " pages")), x.pages.map(function (p) { return tick(p.name, picked[p.key], function (on) { picked[p.key] = on; }); }));
+        }));
+      }),
+      h("section", { class: "card" }, tick("Show dollar amounts on the kitchen screen", money, function (on) { money = on; }), h("p", { class: "small q" }, "Off: the kitchen screen leaves them out. Admin logins always see them.")),
+      button("btn wide", "Save", doing(async function () {
+        await api("PUT", "/api/reports", { picks: Object.keys(picked).filter(function (k) { return picked[k]; }), money: money });
+        closeSheet();
+        S.reports = null; S.reportsAt = 0;
+        await load();
+        toast("Saved.");
+      })), unlinkReports());
+  }
+  function unlinkReports() { return button("btn2 wide", "Unlink", confirming("Tap again to unlink", async function () { await api("DELETE", "/api/reports"); closeSheet(); S.reports = null; S.reportsAt = 0; await load(); })); }
   async function screensSheet() {
     const r = await api("GET", "/api/screens");
     const code = h("input", { type: "text", required: true, maxlength: 8, autocomplete: "off", autocapitalize: "characters" });

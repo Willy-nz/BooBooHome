@@ -10,6 +10,7 @@ The program that runs on the Windows server and shows the family's calendar, pho
 4. **Someone else's phone:** in BooBooHome, More, then Logins, then make their link.
 5. **The kitchen screen:** in BooBooHome, More, then Kitchen screen. Open the address it shows in the screen's web browser, and type the code from the screen into your phone.
 6. **Tohyee's calendar:** in Tohyee, Shared calendar, then Screens, make a "Look and change" key. In BooBooHome, More, then Tohyee calendar, paste it in.
+   **Tohyee's reports:** make and share a report in Tohyee's Analytics as usual. In BooBooHome, More, then Tohyee reports, press Link, sign in to Tohyee once, and tick what to show. It needs a Tohyee that lets other apps read reports, with its https address on. Dollar amounts stay off the kitchen screen, and off logins that aren't admins, unless an admin turns them on.
 
 **To update:** press **Update now**, either in the server's window (Updates) on the kitchen screen's Home page when there's a new version, or on your phone under More, then About the server (admin logins only). It backs up first, is away for a minute or two, and puts the old version back if the new one doesn't start. Running a newer installer over the top works too. (Version 0.2.0 has no button: run the installer once to get past it.)
 

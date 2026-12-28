@@ -9,6 +9,7 @@ const qrcode = require("qrcode-generator");
 const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter, addressKey } = require("./util");
 const { makeAuth } = require("./auth");
 const { makeCalendar } = require("./calendar");
+const { makeReports } = require("./reports");
 const { makeWeather } = require("./weather");
 const { cleanJpeg } = require("./photos");
 const { makeLibrary } = require("./library");
@@ -64,6 +65,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     for (const client of live) if (test(client)) client.response.end();
   };
   const calendar = makeCalendar(store, { fetch, onChange: () => tell("events") });
+  const reports = makeReports(store, { fetch, linkedUrl: () => calendar.tohyee.status().url || null, onChange: () => tell("reports") });
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
   const library = makeLibrary(store, { choicesDir, onFrame: () => tell("photos"), onState: () => tell("state") });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
@@ -102,8 +104,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
 
@@ -269,6 +271,21 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       calendar.tohyee.disconnect();
       tell("state");
       return changed("events", { ok: true });
+    }],
+
+    /* Reports from Tohyee. Amounts of money are only for admins, unless one of them has turned them on for everyone at home. */
+    "GET /api/reports": ["family", (c) => reports.view(Boolean(c.user && c.user.role === "admin"))],
+    "GET /api/reports/choices": ["admin", () => reports.choices()],
+    "POST /api/reports/start": ["admin", async (c) => ({ go: await reports.start(c.origin, c.body.address) })],
+    "PUT /api/reports": ["admin", async (c) => {
+      await reports.choose(c.body);
+      tell("state");
+      return { ok: true };
+    }],
+    "DELETE /api/reports": ["admin", async () => {
+      await reports.unlink();
+      tell("state");
+      return { ok: true };
     }],
 
     /* Weather */
@@ -487,6 +504,26 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           if (request.headers["content-type"] !== "image/jpeg") throw new Problem(415, "Photos come as JPEGs.");
           return json(201, { id: library.addToFrame(cleanJpeg(await readBody(request, 6 * 1024 * 1024)), user.name) });
         }
+        // Back from Tohyee's sign-in. The browser may have opened Tohyee in a window that isn't signed in here, so the one-time word it brings is the proof.
+        if (url.pathname === "/api/reports/signed-in" && request.method === "GET" && door === "main") {
+          let said = "Tohyee is linked. Go back to BooBooHome to pick your reports.";
+          let status = 200;
+          try {
+            if (!codeLimit.take(`reports ${c.address}`)) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
+            await reports.finish(url.searchParams);
+            tell("state");
+          } catch (error) {
+            if (!(error instanceof Problem)) throw error;
+            said = error.message;
+            status = error.status;
+          }
+          if (user && status === 200) {
+            response.writeHead(303, { location: "/#reports", "cache-control": "no-store" });
+            return response.end();
+          }
+          response.writeHead(status, { "content-type": TYPES[".html"], "cache-control": "no-store" });
+          return response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BooBooHome</title><link rel="stylesheet" href="/app.css"><body class="lilac"><main class="gate col"><h1 class="t">BooBooHome</h1><p>${said}</p><a class="btn" href="/">Open BooBooHome</a></main></body></html>`);
+        }
         const piece = request.method === "POST" && /^\/api\/library\/send\/([0-9a-f]{40})$/.exec(url.pathname);
         if (piece) {
           allow("signed");
@@ -563,6 +600,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     setInterval(() => {
       for (const client of live) client.response.write(": still here\n\n");
       if (live.size) calendar.tohyee.poll();
+      if (live.size) reports.poll();
     }, 25000),
     setInterval(() => weather.poll(), 5 * 60000),
     setInterval(() => updates.poll(), 30 * 60000),
@@ -572,6 +610,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   return {
     auth,
     calendar,
+    reports,
     weather,
     updates,
     monitor,
