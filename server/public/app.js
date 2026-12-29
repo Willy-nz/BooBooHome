@@ -1215,14 +1215,26 @@
   /* The widgets */
   function wcard(title, right, body, cls) { return h("section", { class: "card wcard " + (cls || "") }, title ? h("div", { class: "row whead" }, typeof title === "string" ? h("h2", { class: "t grow" }, title) : title, right) : null, body); }
   function more(label, go_) { return button("wmore", label || "Open", go_); }
+  /** When rain is likely in the next nine hours or so, or nothing. */
+  function rainWords(w) {
+    const x = w.ahead.slice(0, 3).filter(function (y) { return y.chance >= 50; })[0];
+    return x ? "Rain likely around " + (((x.hour + 11) % 12) + 1) + (x.hour < 12 ? " am" : " pm") : "";
+  }
+  /** Just what's needed at a glance. The hours and the whole week are a tap away. */
   function weatherWidget(size) {
     const w = S.weather;
-    const t = today();
-    return wcard(null, null, [
-      h("div", { class: "row" }, w ? skyPicture(w.now.sky, size === 2 ? 3 : 4.4) : null, h("div", { class: "grow" }, h("p", { class: "t clock", id: "clock" }, clockTime(now())), h("p", {}, sayDate(t)), w ? h("p", { class: "q" }, weatherLine()) : null)),
-      !w ? h("p", { class: "q" }, S.state.household.place ? "Can't get the forecast just now." : "Pick your town on your phone, under More.") : null,
-      w && w.ahead.length && size !== 2 ? h("div", { class: "hours" }, w.ahead.map(function (x) { return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", {}, h("b", {}, x.temp + "°")), h("p", { class: "q" }, x.chance >= 30 ? x.chance + "%" : " ")); })) : null,
-      w && size !== 2 ? h("div", { class: "hours" }, w.days.slice(1, size === 6 ? 7 : 5).map(function (d) { return h("div", {}, h("p", { class: "q" }, DAYS[parse(d.date).getDay()]), skyPicture(d.sky, 1.9), h("p", {}, h("b", {}, d.max + "°"), h("span", { class: "q" }, " " + d.min + "°"))); })) : null]);
+    const top = h("div", { class: "row" }, h("div", { class: "grow" }, h("p", { class: "t clock", id: "clock" }, clockTime(now())), h("p", {}, sayDate(today()))),
+      w ? [skyPicture(w.now.sky, 3.2), h("div", { class: "wnow" }, h("p", { class: "t" }, w.now.temp + "°"), h("p", { class: "q small" }, w.days[0] ? "High " + w.days[0].max + "°" : ""))] : null);
+    if (!w) return wcard(null, null, [top, h("p", { class: "q" }, S.state.household.place ? "Can't get the forecast just now." : "Pick your town on your phone, under More.")]);
+    const rain = rainWords(w);
+    return button("card wcard wslim", [top, rain ? h("p", { class: "small" }, h("b", {}, rain)) : null,
+      h("div", { class: "wdays" }, w.days.slice(1, size === 6 ? 7 : size === 2 ? 4 : 5).map(function (d) { return h("span", {}, h("span", { class: "q small" }, DAYS[parse(d.date).getDay()]), skyPicture(d.sky, 1.5), h("b", { class: "small" }, d.max + "°")); }))], weatherSheet, { "aria-label": "Weather, see more" });
+  }
+  function weatherSheet() {
+    const w = S.weather;
+    sheet("Weather", h("p", {}, weatherLine()),
+      w.ahead.length ? h("section", { class: "card" }, h("div", { class: "hours" }, w.ahead.map(function (x) { return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", {}, h("b", {}, x.temp + "°")), h("p", { class: "q" }, x.chance >= 30 ? x.chance + "%" : " ")); }))) : null,
+      h("section", { class: "card" }, w.days.map(function (d) { return h("div", { class: "trow row" }, h("b", { class: "grow" }, daysWords(d.date).replace(/^./, function (c) { return c.toUpperCase(); })), d.chance >= 30 ? h("span", { class: "q small" }, d.chance + "% rain") : null, skyPicture(d.sky, 1.8), h("span", { class: "wtemps" }, h("b", {}, d.max + "°"), h("span", { class: "q" }, " " + d.min + "°"))); })));
   }
   /** What to put out or do tonight for tomorrow, from the things due around the house. */
   function dueSoon() { const t = today(); const late = now().getHours() >= 14; return (S.home ? S.home.todos : []).filter(function (x) { return x.kind === "house" && !x.done && x.due && (x.due <= t || (late && x.due === addDays(t, 1))); }); }
@@ -1231,11 +1243,9 @@
     const later = now().getHours() >= 14;
     const p = w && (later ? w.packTomorrow : w.packToday);
     const due = dueSoon();
-    const on = eventsOn(S.near, addDays(today(), later ? 1 : 0)).slice(0, 2);
     return wcard(null, null, [
-      p ? [h("p", { class: "q" }, (later ? "Pack for tomorrow" : "Clothes for today") + ", " + p.min + "° to " + p.max + "°"), bigger(p.wear, 1.5), p.extra ? h("p", {}, "Plus " + p.extra + ".") : null, p.note ? h("p", { class: "q" }, p.note) : null] : h("p", { class: "q" }, "What to pack shows here once the weather's in."),
-      on.length ? h("div", { class: "tonight" }, on.map(function (e) { return h("p", { class: "pline" }, h("b", {}, later ? "Tomorrow " : "Today "), (e.startTime ? sayTime(e.startTime) + ", " : "") + e.title); })) : null,
-      due.length ? h("div", { class: "tonight" }, due.slice(0, 3).map(function (x) { return tickRow(x, { when: true }); })) : null]);
+      p ? [h("p", { class: "q" }, (later ? "Pack for tomorrow" : "Clothes for today") + ", " + p.min + "° to " + p.max + "°"), bigger(p.wear, 1.4), p.extra || p.note ? h("p", { class: "small" }, p.extra ? "Plus " + p.extra + ". " : "", h("span", { class: "q" }, p.note || "")) : null] : h("p", { class: "q" }, "What to pack shows here once the weather's in."),
+      due.length ? h("div", { class: "tonight" }, due.slice(0, 2).map(function (x) { return tickRow(x, { when: true }); })) : null]);
   }
   function weekWidget() {
     const t = today();
