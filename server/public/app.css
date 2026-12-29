@@ -314,3 +314,4 @@ select.mini{width:100%;min-width:0;border:1.5px solid var(--line);border-radius:
 .camsaid{position:absolute;top:50%;left:1rem;right:1rem;text-align:center;font-weight:600;text-shadow:0 1px 6px #000}.camtop{position:absolute;top:0;left:0;right:0;padding:1rem;background:linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,0))}.camtry{position:absolute;bottom:3rem;left:0;right:0;text-align:center}
 .camwatch [hidden]{display:none}.captcha{display:block;width:12rem;max-width:100%;border-radius:.6rem;background:#fff}
 .kitchen .fills{flex:1;min-height:0;overflow-y:auto}.kitchen .cams.small .campic{padding-top:0;height:6.6rem}.kitchen .w-cameras{min-height:0}
+.dinnercard .row>.btn2{margin-left:0;margin-right:.5rem}
