@@ -972,9 +972,10 @@
     let row = null;
     let used = 0;
     list.forEach(function (x, i) {
-      if (!row || used + x.size > across) { row = []; rows.push(row); used = 0; }
+      const size = wide && x.w === "week" ? 12 : x.size;
+      if (!row || used + size > across) { row = []; rows.push(row); used = 0; }
       row.push(h("div", { class: "w w" + x.size + " w-" + x.w, "data-w": x.w }, H.edit ? editBar(x, i, list) : null, WIDGETS[x.w][1](x.size)));
-      used += x.size;
+      used += size;
     });
     return h("div", { class: "hrows" + (H.edit ? " editing" : "") }, rows.map(function (r, i) { return h("div", { class: "hrow" + (r.some(function (n) { return /w-photo|w-week/.test(n.className); }) ? " tall" : "") + (list.length && i === rows.length - 1 ? " last" : "") }, r); }), H.edit ? homeTray() : null);
   }
@@ -1014,7 +1015,10 @@
       old.parentNode.replaceChild(body, old);
       if (body.scrollHeight <= body.clientHeight + 1) return;
     }
-    H.trim = 3;
+    // Too much to fit even then: it scrolls, with the lists at a useful length.
+    H.trim = 1;
+    const old = document.querySelector(".hrows");
+    old.parentNode.replaceChild(homeBody(), old);
   }
   function editButton() { return button(H.edit ? "btn" : "btn2", H.edit ? "Done" : "Change", function () { H.edit = !H.edit; draw(); }); }
 
@@ -1133,7 +1137,7 @@
       return wcard(head, null, [bigger("What's for dinner?", 1.5), h("div", { class: "chips" }, ideas.map(function (x) { return button("chip", x.name, doing(function () { return change("POST", "/api/plan", { date: d, slot: "dinner", meal: x.id }); })); }), button("chip tint", ideas.length ? "Something else" : "Pick a meal", function () { pickMeal(d, "dinner"); }))]);
     }
     const ahead = m && m.ahead.length ? "Can be made ahead: " + m.ahead[0] : "";
-    return h("section", { class: "card wcard dinnercard" + (m && m.picture ? " pic" : "") }, mealPhoto(m), h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
+    return h("section", { class: "card wcard dinnercard" + (m && m.picture ? " haspic" : "") }, mealPhoto(m), h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
       h("div", { class: "row" }, m ? button("btn2", "Recipe", function () { mealSheet(m); }) : null, button("btn2", "Too tired?", function () { tiredSheet(d); }))));
   }
   function minutesWords(n) { return n < 60 ? n + " minutes" : Math.floor(n / 60) + (n < 120 ? " hour" : " hours") + (n % 60 ? " " + n % 60 + " min" : ""); }
@@ -1206,7 +1210,7 @@
   }
   function musicWidget() {
     const g = (M.now || []).filter(function (x) { return x.playing; })[0] || (M.now || []).filter(function (x) { return x.title; })[0];
-    return h("section", { class: "card wcard col musicw" }, g && g.title ? [button("row grow", [cover(g.art, "mid"), h("div", { class: "grow" }, h("p", { class: "q small" }, g.playing ? "Playing" : "Paused"), h("p", { class: "one" }, h("b", {}, g.title)), h("p", { class: "q small one" }, [g.artist, roomNames(g)].filter(Boolean).join(" · ")))], function () { go("music"); }, { "aria-label": "Open music" }), h("div", { class: "row mid" }, playKeys(g))]
+    return h("section", { class: "card wcard col musicw" }, g && g.title ? [button("row grow", [cover(g.art, "w5"), h("div", { class: "grow" }, h("p", { class: "q small" }, g.playing ? "Playing" : "Paused"), h("p", { class: "one" }, h("b", {}, g.title)), h("p", { class: "q small one" }, [g.artist, roomNames(g)].filter(Boolean).join(" · ")))], function () { go("music"); }, { "aria-label": "Open music" }), h("div", { class: "row mid" }, playKeys(g))]
       : [h("h2", { class: "t" }, "Music"), h("p", { class: "q" }, M.problem || "Nothing playing."), h("div", {}, button("btn2", "Play something", function () { go("music"); }))]);
   }
   function heatWidget() {
@@ -1370,7 +1374,7 @@
       })));
     }));
     const tray = h("div", { class: "mtray" }, S.home.meals.map(function (m) {
-      const c = button("mcard", [h("span", { class: "mpic" }, mealPhoto(m) || h("span", { class: "t" }, m.name.slice(0, 1).toUpperCase()), m.loved ? h("i", { class: "heart" }, "♥") : null), h("b", { class: "two" }, m.name)], function () { mealSheet(m); });
+      const c = button("mcard", [h("span", { class: "mpic" }, mealPhoto(m) || h("span", { class: "t" }, m.name.slice(0, 1).toUpperCase()), m.loved ? h("i", { class: "heart" }, "♥") : null), h("b", { class: "clip2" }, m.name)], function () { mealSheet(m); });
       return dragTo(c, { label: m.name, zones: "[data-plan]", drop: function (z) { const p = z.getAttribute("data-plan").split("|"); change("POST", "/api/plan", { date: p[0], slot: p[1], meal: m.id }).catch(function (e) { toast(e.message); }); } });
     }));
     const body = [bar, week,
@@ -1387,7 +1391,7 @@
     const paintIt = function () {
       const w = words.value.trim().toLowerCase();
       clear(list);
-      put(list, S.home.meals.filter(function (m) { return !w || m.name.toLowerCase().indexOf(w) >= 0; }).slice(0, 24).map(function (m) { return button("mcard", [h("span", { class: "mpic" }, mealPhoto(m) || h("span", { class: "t" }, m.name.slice(0, 1).toUpperCase()), m.loved ? h("i", { class: "heart" }, "♥") : null), h("b", { class: "two" }, m.name)], set({ meal: m.id })); }));
+      put(list, S.home.meals.filter(function (m) { return !w || m.name.toLowerCase().indexOf(w) >= 0; }).slice(0, 24).map(function (m) { return button("mcard", [h("span", { class: "mpic" }, mealPhoto(m) || h("span", { class: "t" }, m.name.slice(0, 1).toUpperCase()), m.loved ? h("i", { class: "heart" }, "♥") : null), h("b", { class: "clip2" }, m.name)], set({ meal: m.id })); }));
     };
     words.addEventListener("input", paintIt);
     sheet(SLOTS.filter(function (s) { return s[0] === slot; })[0][1] + ", " + sayDay(d).toLowerCase().replace(/^./, function (c) { return c.toUpperCase(); }), h("form", { class: "row f", onsubmit: function (e) { if (!words.value.trim()) return e.preventDefault(); return set({ words: words.value.trim() })(e); } }, h("div", { class: "grow" }, words), h("button", { type: "submit", class: "btn2" }, "Use that")),
