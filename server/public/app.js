@@ -176,7 +176,7 @@
     } catch (e) { note(e); }
   }
   async function loadWeather() { try { S.weather = (await api("GET", "/api/weather")).weather; } catch (e) { note(e); } }
-  async function loadPhotos() { try { S.photos = (await api("GET", "/api/photos")).photos; } catch (e) { note(e); } }
+  async function loadPhotos() { try { const r = await api("GET", "/api/photos" + (atScreen() ? "?w=" + window.innerWidth + "&h=" + window.innerHeight : "")); S.photos = r.photos; S.shape = r.shape; } catch (e) { note(e); } }
   async function loadReports() { try { S.reports = await api("GET", "/api/reports"); } catch (e) { note(e); } }
   function note(e) { if (e.code === "signed_out") setTimeout(load, 0); }
 
@@ -194,7 +194,10 @@
     live.addEventListener("changed", async function (e) {
       if (e.data === "events") await loadEvents();
       else if (e.data === "weather") await loadWeather();
-      else if (e.data === "photos") await loadPhotos();
+      else if (e.data === "photos") {
+        await loadPhotos();
+        if (S.page === "photos" && S.state.library && S.state.library.chosen) return; // the grid looks after itself
+      }
       else if (e.data === "reports") {
         if (!S.reports) return;
         S.reportsAt = Date.now();
@@ -865,7 +868,7 @@
     order.splice.apply(order, [slide + 1, 0].concat(extra));
     return order;
   }
-  function currentPhoto() { const p = pictures(); return p.length ? "/photos/" + p[slide % p.length] + ".jpg" : null; }
+  function currentPhoto() { const p = pictures(); const id = p.length ? p[slide % p.length] : null; return id ? S.photos.filter(function (x) { return x.id === id; })[0] || null : null; }
 
   const kitchen = {
     photo: function () {
@@ -903,7 +906,7 @@
             return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
               eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), jobsLine(jobsOn(S.near, d)));
           }))),
-        h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, [updateStrip(), musicStrip()]);
+        h("section", { class: "card kphoto" }, first ? photoImage("/photos/" + first.id + ".jpg", first.focus) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, [updateStrip(), musicStrip()]);
     },
     week: function () {
       const people = S.state.people;
@@ -935,7 +938,7 @@
     b.style.cssText = "position:absolute;top:0;left:0;width:100%;height:100%";
     return b;
   }
-  function photoImage(src) { return h("img", { src: src, alt: "" }); }
+  function photoImage(src, focus) { const i = h("img", { src: src, alt: "" }); if (focus && focus.fill) i.style.objectPosition = focus.x + "% " + focus.y + "%"; return i; }
   function comingCard() {
     const t = today();
     const later = S.near ? S.near.events.filter(function (e) { return e.date > addDays(t, 6); }).slice(0, 3) : [];
@@ -1008,19 +1011,24 @@
     }), x.kind === "columns" ? null : more);
   }
   function sizedBar(share, way) { const i = h("i", {}); i.style[way] = way === "height" ? share * 7 + "rem" : share * 100 + "%"; return i; }
-  function showPhoto(holder, src) {
+  function showPhoto(holder, photo) {
+    if (!photo) return;
     const img = new Image();
     img.alt = "";
     img.onload = function () {
-      const tall = img.naturalHeight > img.naturalWidth;
-      const tallScreen = window.innerHeight > window.innerWidth;
-      img.style.objectFit = tall === tallScreen ? "cover" : "contain";
-      const old = Array.prototype.slice.call(holder.querySelectorAll("img"));
-      holder.appendChild(img);
-      setTimeout(function () { img.className = "in"; }, 30);
+      const same = (img.naturalHeight > img.naturalWidth) === (window.innerHeight > window.innerWidth);
+      const f = photo.focus;
+      const fill = f ? f.fill : same;
+      const back = h("img", { src: "/photos/" + photo.id + "-b.jpg", alt: "", class: "soft" });
+      const next = h("div", { class: "pic" }, fill ? null : back, img);
+      img.style.objectFit = fill ? "cover" : "contain";
+      if (f && f.fill) img.style.objectPosition = f.x + "% " + f.y + "%";
+      const old = Array.prototype.slice.call(holder.querySelectorAll(".pic"));
+      holder.appendChild(next);
+      setTimeout(function () { next.className = "pic in"; }, 30);
       setTimeout(function () { old.forEach(function (o) { if (o.parentNode) o.parentNode.removeChild(o); }); }, 1400);
     };
-    img.src = src;
+    img.src = "/photos/" + photo.id + ".jpg";
   }
 
   /* ---- Phones ---- */
@@ -1100,100 +1108,797 @@
   }
 
   /* ---- Photos: Personal, Work and the frame's ---- */
-  const L = { tab: "personal", lists: {}, send: null };
-  async function loadLibrary(more) {
-    const tab = L.tab;
-    if (tab === "frame") return loadPhotos();
-    const have = L.lists[tab];
-    if (more && !(have && have.more)) return;
-    try {
-      const r = await api("GET", "/api/library?folder=" + tab + (more ? "&before=" + have.more : ""));
-      L.lists[tab] = { items: more ? have.items.concat(r.items) : r.items, more: r.more };
-      S.state.library = r.about;
-    } catch (e) { note(e); if (more) throw e; L.lists[tab] = { items: have ? have.items : [], more: null, problem: e.message }; }
-  }
+  const L = { tab: "personal", only: "", album: "", month: "", shapes: {}, grid: null, pick: null, send: null, menu: false };
+  const gridKey = function () { return [L.tab, L.only, L.album, L.month].join("|"); };
+  const pictureOf = function (x, size) { return "/library/" + x.id + "/" + size + ".jpg"; };
+  const plural = function (n, one, many) { return n.toLocaleString() + " " + (n === 1 ? one : many || one + "s"); };
   function drawPhotos() { if (S.page === "photos" && !over.firstChild) draw(); }
+  /** Forgets what's shown, so the next draw asks again. */
+  function freshPhotos() { L.grid = null; L.shapes = {}; }
+  async function loadShape(folder) {
+    try { L.shapes[folder] = await api("GET", "/api/library/shape?folder=" + folder); } catch (e) { note(e); }
+  }
   function photosPage() {
     const about = S.state.library;
-    if (!about.chosen) return framePage(true);
-    if (L.tab !== "frame" && !L.lists[L.tab]) loadLibrary().then(drawPhotos);
-    const tabs = h("div", { class: "chips" }, [["personal", "Personal"], ["work", "Work"], ["frame", "Frame"]].map(function (t) { return button("chip", t[1] + (about.counts[t[0]] ? " " + about.counts[t[0]].toLocaleString() : ""), function () { L.tab = t[0]; draw(); loadLibrary().then(drawPhotos); }, { "aria-pressed": String(L.tab === t[0]) }); }));
+    if (!about.chosen) return framePage();
+    const folder = L.tab === "frame" ? null : L.tab;
+    if (folder && !L.shapes[folder]) { L.shapes[folder] = { months: [], albums: [], screens: 0, unpicked: 0 }; loadShape(folder).then(drawPhotos); }
+    if (!L.grid || L.grid.key !== gridKey()) L.grid = makeGrid();
+    const shape = folder ? L.shapes[folder] : null;
+    const show = function (change) { return function () { Object.assign(L, change); L.grid = null; stopPicking(); draw(); window.scrollTo(0, 0); }; };
+    const tabs = h("div", { class: "chips" }, [["personal", "Personal"], ["work", "Work"], ["frame", "Frame"]].map(function (t) { return button("chip", t[1] + (about.counts[t[0]] ? " " + about.counts[t[0]].toLocaleString() : ""), show({ tab: t[0], album: "", month: "", only: "" }), { "aria-pressed": String(L.tab === t[0]) }); }));
     const trouble = [about.problem, about.moving ? "Your photos are moving to their new place: " + about.moving.done + " of " + about.moving.total + "." : "", about.low ? "The drive your photos are on is getting full." : "", about.hasCopy ? about.copyProblem : "There's no second copy of these yet, so keep your originals."].filter(Boolean);
     const input = h("input", { type: "file", accept: "image/*,video/*", multiple: true, hidden: true });
-    input.addEventListener("change", function () { const files = Array.prototype.slice.call(input.files); input.value = ""; if (files.length) whereSheet(files); });
-    const list = L.lists[L.tab];
-    return ppage("Photos", null, trouble.map(function (x) { return h("p", { class: "small warn" }, x); }), input,
-      L.send ? sendCard() : button("btn wide", "Add photos", function () { input.click(); }, { id: "add-photos" }), tabs,
-      L.tab === "frame" ? frameGrid() : !list ? h("p", { class: "q" }, "Loading…") : h("div", { class: "col" }, list.problem ? h("p", { class: "warn" }, list.problem) : null, list.items.length ? byMonth(list.items) : h("p", { class: "q" }, "None yet."), list.more ? button("btn2 wide", "Show more", doing(async function () { await loadLibrary(true); draw(); })) : null));
+    input.addEventListener("change", function () { const files = Array.prototype.slice.call(input.files); input.value = ""; if (files.length) sendSheet(files); });
+    const admin = S.state.me.role === "admin";
+    const finding = L.find || L.month || L.only;
+    const page = ppage("Photos", L.pick ? button("btn2", "Done", function () { stopPicking(); }) : [L.grid.items.length ? button("btn2", "Select", function () { startPicking(); }) : null, L.send ? null : button("btn", "+ Add", function () { input.click(); }, { id: "add-photos", "aria-label": "Add photos from this phone" })],
+      trouble.map(function (x) { return quietly(x); }), input,
+      L.send ? sendCard() : null, tabs,
+      h("div", { class: "chips slide" }, button("chip tint", "♥ Pick for the frame", function () { swipeFrame(folder || "personal"); }), admin && folder ? button("chip tint", "Tidy up", tidySheet) : null, folder ? button("chip tint", "Find", function () { if (finding) { L.find = false; show({ month: "", only: "" })(); } else { L.find = true; draw(); } }, { "aria-expanded": String(Boolean(finding)) }) : null),
+      shape && (shape.albums.length || L.album) ? h("div", { class: "chips slide" }, button("chip", "All", show({ album: "" }), { "aria-pressed": String(!L.album) }), shape.albums.map(function (a) { return button("chip", a.name + " " + a.n, show({ album: a.name, month: "" }), { "aria-pressed": String(L.album === a.name) }); })) : null,
+      shape && finding ? h("div", { class: "pair" }, chooser("Go to a month", [["", "Newest first"]].concat(shape.months.map(function (m) { return [m.month, monthName(m.month) + " (" + m.n + ")"]; })), L.month, function (v) { show({ month: v })(); }),
+        chooser("Show", [["", "Everything"], ["photo", "Photos"], ["video", "Videos"], ["frame", "On the frame"], ["screens", "Screenshots"]], L.only, function (v) { show({ only: v })(); })) : null,
+      L.grid.el);
+    if (L.pick) page.appendChild(pickBar());
+    dropHere(page);
+    return page;
   }
-  function byMonth(items) {
-    const months = [];
-    items.forEach(function (x) {
+  /** Something worth knowing once. Closing it hides it for a fortnight. */
+  function quietly(words) {
+    const key = "booboo-heard-" + words.replace(/\d+/g, "").slice(0, 60);
+    try { if (Date.now() - (+localStorage.getItem(key) || 0) < 14 * 86400000) return null; } catch (e) { /* show it */ }
+    const box = h("div", { class: "small warn row" }, h("p", { class: "grow" }, words), button("vbtn", "×", function () { try { localStorage.setItem(key, String(Date.now())); } catch (e) { /* it comes back */ } box.parentNode.removeChild(box); }, { "aria-label": "Close" }));
+    return box;
+  }
+  function chooser(label, options, value, act) {
+    const s = h("select", { "aria-label": label, class: "mini" }, options.map(function (o) { return h("option", { value: o[0], selected: o[0] === value }, o[1]); }));
+    s.addEventListener("change", function () { act(s.value); });
+    return s;
+  }
+  function monthName(m) { return MONTHS[+m.slice(5, 7) - 1] + " " + m.slice(0, 4); }
+  /** On a computer, photos can be dragged onto the page. */
+  function dropHere(page) {
+    page.addEventListener("dragover", function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types, "Files") >= 0) e.preventDefault(); });
+    page.addEventListener("drop", function (e) {
+      const files = Array.prototype.filter.call(e.dataTransfer ? e.dataTransfer.files : [], function (f) { return /^(image|video)\//.test(f.type) || /\.(heic|heif|dng|mov)$/i.test(f.name); });
+      if (e.dataTransfer && e.dataTransfer.files.length) e.preventDefault();
+      if (files.length && !L.send) sendSheet(files);
+    });
+  }
+
+  /* The grid keeps its own place on the page: choosing, scrolling and loading more never draw it again from the start. */
+  function makeGrid() {
+    const g = { key: gridKey(), tab: L.tab, el: h("div", { class: "col lib" }), items: [], cells: {}, months: {}, more: null, busy: false, begun: false };
+    const end = h("p", { class: "q", "aria-live": "polite" }, "Loading…");
+    g.el.appendChild(end);
+    const load = async function () {
+      if (g.busy || (g.begun && !g.more)) return;
+      g.busy = true;
+      try {
+        let r;
+        if (g.tab === "frame") {
+          await loadPhotos();
+          r = { items: S.photos.map(function (p) { return { id: p.id, kind: "photo", taken: p.taken, name: p.name, addedBy: p.addedBy, focus: p.focus, onFrame: true, copy: true }; }), more: null };
+        } else {
+          const q = "folder=" + g.tab + (L.only ? "&only=" + L.only : "") + (L.album ? "&album=" + encodeURIComponent(L.album) : "") + (g.more ? "&before=" + g.more : L.month ? "&month=" + L.month : "");
+          r = await api("GET", "/api/library?" + q);
+          S.state.library = r.about;
+        }
+        const first = !g.begun;
+        g.begun = true;
+        g.more = r.more;
+        r.items.forEach(function (x) { if (!g.cells[x.id]) { g.items.push(x); addCell(g, x, end); } });
+        end.textContent = g.more ? "Loading…" : g.items.length ? "" : g.tab === "frame" ? "None yet. Tap Pick for the frame, and swipe the ones you love." : "None here yet.";
+        end.hidden = !end.textContent;
+        g.busy = false;
+        if (first) drawPhotos();
+        if (g.more && document.contains(end) && end.getBoundingClientRect().top < window.innerHeight + 1200) load();
+      } catch (e) {
+        g.busy = false;
+        note(e);
+        end.textContent = "";
+        end.hidden = false;
+        put(end, [e.message + " ", button("btn2", "Try again", function () { end.textContent = "Loading…"; load(); })]);
+      }
+    };
+    g.load = load;
+    if (window.IntersectionObserver) new IntersectionObserver(function (seen) { if (seen.some(function (s) { return s.isIntersecting; })) load(); }, { rootMargin: "1200px" }).observe(end);
+    load();
+    dragPick(g);
+    return g;
+  }
+  function addCell(g, x, end) {
+    const d = new Date(x.taken);
+    const key = d.getFullYear() + "-" + pad(d.getMonth() + 1);
+    let m = g.months[key];
+    if (!m) {
+      const box = h("div", { class: "photos" });
+      const all = button("btn2 mini all", "All", function () { pickMonth(g, key); }, { "aria-label": "Choose all of " + monthName(key) });
+      m = g.months[key] = { box: box, el: h("section", {}, h("div", { class: "row mhead" }, h("h2", { class: "month grow" }, monthName(key)), all), box) };
+      g.el.insertBefore(m.el, end);
+    }
+    const cell = button("", null, null, { "data-id": x.id, "aria-label": (x.kind === "video" ? "Video, " : "Photo, ") + d.getDate() + " " + monthName(key) });
+    cell.appendChild(cellPicture(x));
+    if (x.kind === "video") cell.appendChild(h("span", { class: "play", "aria-hidden": "true" }, "▶"));
+    g.cells[x.id] = cell;
+    m.box.appendChild(cell);
+    markCell(g, x);
+    cell.addEventListener("click", function (e) {
+      if (g.quiet) return;
+      if (L.pick) return pickTo(g, x, e.shiftKey);
+      openViewer(g, g.items.indexOf(x));
+    });
+    let held = null;
+    let at = null;
+    const let_go = function () { clearTimeout(held); held = null; };
+    cell.addEventListener("pointerdown", function (e) {
+      if (L.pick || e.button) return;
+      at = [e.clientX, e.clientY];
+      held = setTimeout(function () { held = null; g.quiet = true; setTimeout(function () { g.quiet = false; }, 700); startPicking(x); if (navigator.vibrate) try { navigator.vibrate(12); } catch (n) { /* no buzz */ } }, 430);
+    });
+    cell.addEventListener("pointermove", function (e) { if (held && Math.abs(e.clientX - at[0]) + Math.abs(e.clientY - at[1]) > 12) let_go(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (n) { cell.addEventListener(n, let_go); });
+    cell.addEventListener("contextmenu", function (e) { if (matchMedia("(pointer: coarse)").matches) e.preventDefault(); });
+  }
+  function cellPicture(x) {
+    const name = function () { return h("span", { class: "vid small" }, h("span", { class: "one" }, x.name)); };
+    if (x.kind === "video" && !x.poster) return name();
+    return h("img", { src: pictureOf(x, "s"), alt: "", loading: "lazy", draggable: "false", onerror: function (e) { if (e.target.parentNode) e.target.parentNode.replaceChild(name(), e.target); } });
+  }
+  function markCell(g, x) {
+    const c = g.cells[x.id];
+    if (!c) return;
+    c.className = (x.onFrame && !x.copy ? "loved " : "") + (L.pick && L.pick[x.id] ? "picked" : "");
+    if (L.pick) c.setAttribute("aria-pressed", String(Boolean(L.pick[x.id]))); else c.removeAttribute("aria-pressed");
+  }
+  function removeCells(g, ids) {
+    ids.forEach(function (id) {
+      const c = g.cells[id];
+      if (c && c.parentNode) c.parentNode.removeChild(c);
+      delete g.cells[id];
+    });
+    g.items = g.items.filter(function (x) { return g.cells[x.id]; });
+    Object.keys(g.months).forEach(function (k) { const m = g.months[k]; if (!m.box.firstChild) { if (m.el.parentNode) m.el.parentNode.removeChild(m.el); delete g.months[k]; } });
+  }
+
+  /* Choosing many: hold one, tap more, slide across a row and keep going, a whole month, or shift-click on a computer. */
+  function picked() { return L.grid ? L.grid.items.filter(function (x) { return L.pick && L.pick[x.id]; }) : []; }
+  function startPicking(x) {
+    L.pick = {};
+    if (x) { L.pick[x.id] = true; L.grid.last = x; }
+    L.grid.items.forEach(function (y) { markCell(L.grid, y); });
+    L.grid.el.className = "col lib picking";
+    draw();
+  }
+  function stopPicking() {
+    if (!L.pick) return;
+    L.pick = null;
+    if (L.grid) { L.grid.el.className = "col lib"; L.grid.items.forEach(function (y) { markCell(L.grid, y); }); }
+    draw();
+  }
+  function setPick(g, x, on) { if (on) L.pick[x.id] = true; else delete L.pick[x.id]; markCell(g, x); }
+  function pickTo(g, x, many) {
+    const on = !L.pick[x.id];
+    if (many && g.last && g.items.indexOf(g.last) >= 0) {
+      const a = g.items.indexOf(g.last);
+      const b = g.items.indexOf(x);
+      g.items.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(function (y) { setPick(g, y, true); });
+    } else setPick(g, x, on);
+    g.last = x;
+    drawBar();
+  }
+  function pickMonth(g, key) {
+    const all = g.items.filter(function (x) { const d = new Date(x.taken); return d.getFullYear() + "-" + pad(d.getMonth() + 1) === key; });
+    const on = all.some(function (x) { return !L.pick[x.id]; });
+    all.forEach(function (x) { setPick(g, x, on); });
+    drawBar();
+    if (g.more && on && all[all.length - 1] === g.items[g.items.length - 1]) toast("That's the ones loaded so far. Scroll down for more of that month.");
+  }
+  function dragPick(g) {
+    let d = null;
+    let roll = null;
+    const under = function (x, y) { const el = document.elementFromPoint(x, y); const c = el && el.closest ? el.closest("[data-id]") : null; return c ? g.items.findIndex(function (i) { return i.id === c.getAttribute("data-id"); }) : -1; };
+    const paint = function () {
+      const i = under(d.x, d.y);
+      if (i < 0 || i === d.to) return;
+      d.to = i;
+      const lo = Math.min(d.from, i);
+      const hi = Math.max(d.from, i);
+      g.items.forEach(function (x, n) {
+        const inside = n >= lo && n <= hi;
+        if (inside !== Boolean(d.touched[x.id])) {
+          if (inside) { d.touched[x.id] = { was: Boolean(L.pick[x.id]) }; setPick(g, x, d.on); } else { setPick(g, x, d.touched[x.id].was); delete d.touched[x.id]; }
+        }
+      });
+      drawBar();
+    };
+    g.el.addEventListener("pointerdown", function (e) { if (L.pick && !e.button) d = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, from: under(e.clientX, e.clientY), to: -1, touched: {}, live: false }; });
+    g.el.addEventListener("pointermove", function (e) {
+      if (!d || e.pointerId !== d.id || !L.pick) return;
+      d.x = e.clientX;
+      d.y = e.clientY;
+      if (!d.live) {
+        if (d.from < 0 || Math.abs(d.x - d.x0) < 14 || Math.abs(d.x - d.x0) < Math.abs(d.y - d.y0)) return;
+        d.live = true;
+        d.on = !L.pick[g.items[d.from].id];
+        try { g.el.setPointerCapture(d.id); } catch (n) { /* it still works inside the grid */ }
+        roll = setInterval(function () {
+          const edge = d.y < 110 ? -1 : d.y > window.innerHeight - 170 ? 1 : 0;
+          if (edge) { window.scrollBy(0, edge * 14); paint(); }
+        }, 24);
+      }
+      paint();
+    });
+    const stop = function () {
+      if (d && d.live) { g.quiet = true; setTimeout(function () { g.quiet = false; }, 60); }
+      clearInterval(roll);
+      d = null;
+    };
+    g.el.addEventListener("pointerup", stop);
+    g.el.addEventListener("pointercancel", stop);
+  }
+  function drawBar() { const old = document.getElementById("pickbar"); if (old && old.parentNode) old.parentNode.replaceChild(pickBar(), old); }
+  function pickBar() {
+    const list = picked();
+    const n = list.length;
+    const photos = list.filter(function (x) { return x.kind === "photo"; });
+    const onFrame = photos.length && photos.every(function (x) { return x.onFrame; });
+    const act = function (label, work, cls) { return button(cls || "btn2", label, work, { disabled: !n }); };
+    return h("div", { class: "pickbar", id: "pickbar" }, h("div", { class: "phone-wide" }, h("p", { class: "small", "aria-live": "polite" }, n ? h("b", {}, n + " chosen") : "Tap photos, or slide across them"),
+      h("div", { class: "row" }, L.tab === "frame" ? act("Take off the frame", doing(function () { return takeOffFrame(list); }), "btn grow") : [
+        act(onFrame ? "Off frame" : "♥ Frame", doing(function () { return heart(photos, !onFrame); }), "btn grow"),
+        act("Move", function () { moveSheet(list); }, "btn2 grow"), act("Save", doing(function () { return saveOut(list); }), "btn2 grow"),
+        S.state.me.role === "admin" ? act("Delete", function () { deleteSheet(list); }, "btn2 grow") : null])));
+  }
+
+  /* Things done to photos, one or many. */
+  async function many(what, list, more) {
+    const done = {};
+    let missed = null;
+    for (let i = 0; i < list.length; i += 100) {
+      const r = await api("POST", "/api/library/many", Object.assign({ do: what, ids: list.slice(i, i + 100).map(function (x) { return x.id; }) }, more || {}));
+      r.done.forEach(function (id) { done[id] = true; });
+      missed = missed || (r.missed.length ? r.missed[0].why : null);
+      if (list.length > 100) toast(Math.min(i + 100, list.length) + " of " + list.length + "…");
+    }
+    const did = list.filter(function (x) { return done[x.id]; });
+    if (missed) toast((list.length - did.length) + " couldn't be done. " + missed);
+    return did;
+  }
+  async function heart(list, on) {
+    if (!list.length) throw new Error("The frame only shows photos, not videos.");
+    const did = await many(on ? "frame" : "unframe", list);
+    did.forEach(function (x) { x.onFrame = on; });
+    if (L.grid) did.forEach(function (x) { markCell(L.grid, x); });
+    S.state.library.counts.frame = Math.max(0, S.state.library.counts.frame + (on ? did.length : -did.length));
+    if (did.length === list.length) toast(did.length + (on ? (did.length === 1 ? " is" : " are") + " on the frame." : " taken off the frame."));
+    stopPicking();
+    return did;
+  }
+  async function takeOffFrame(list) {
+    for (let i = 0; i < list.length; i += 1) await api("DELETE", "/api/photos/" + list[i].id);
+    removeCells(L.grid, list.map(function (x) { return x.id; }));
+    S.state.library.counts.frame = Math.max(0, S.state.library.counts.frame - list.length);
+    toast(list.length + " taken off the frame. Still in your other photos.");
+    stopPicking();
+    draw();
+  }
+  function moveSheet(list, after) {
+    const other = L.tab === "work" ? "personal" : "work";
+    const word = { work: "Work", personal: "Personal" };
+    const go = function (folder, album) {
+      return doing(async function () {
+        const did = await many("move", list, { folder: folder, album: album || undefined });
+        closeSheet();
+        if (folder !== L.tab || (L.album && album !== L.album)) removeCells(L.grid, did.map(function (x) { return x.id; }));
+        did.forEach(function (x) { x.album = album || null; });
+        L.shapes = {};
+        S.state.library.counts[folder] += folder === L.tab ? 0 : did.length;
+        S.state.library.counts[L.tab] -= folder === L.tab ? 0 : did.length;
+        toast(plural(did.length, "moved", "moved") + " to " + (album || word[folder]) + ".");
+        L.pick = null;
+        if (L.grid) { L.grid.el.className = "col lib"; L.grid.items.forEach(function (y) { markCell(L.grid, y); }); }
+        draw();
+        if (after) after(did);
+      });
+    };
+    const name = h("input", { type: "text", maxlength: 60, required: true, autocomplete: "off", placeholder: "Such as Rings" });
+    const albums = (L.shapes[L.tab] || { albums: [] }).albums;
+    sheet("Move " + (list.length === 1 ? "this one" : list.length + " of them"),
+      button("btn wide", "To " + word[other], go(other)),
+      h("p", { class: "small q" }, other === "work" ? "Work is for the business. It's the only folder Tohyee will ever be able to see." : "Personal is just for the family."),
+      h("h2", { class: "t" }, "Or an album in " + word[L.tab]),
+      albums.length ? h("div", { class: "chips" }, albums.map(function (a) { return button("chip", a.name, go(L.tab, a.name)); })) : null,
+      h("form", { class: "row", onsubmit: function (e) { return go(L.tab, name.value.trim())(e); } }, h("div", { class: "grow" }, field("A new album", name)), h("button", { type: "submit", class: "btn2 low" }, "Make it")),
+      list.some(function (x) { return x.album; }) ? button("btn2 wide", "Take out of its album", go(L.tab, "")) : null);
+  }
+  function deleteSheet(list, after) {
+    const hearts = list.filter(function (x) { return x.onFrame; }).length;
+    sheet("Delete " + plural(list.length, "photo") + "?", h("p", {}, "This deletes " + (list.length === 1 ? "it" : "them") + " from the server for good" + (hearts ? ", and takes " + hearts + " off the frame" : "") + "."),
+      h("p", { class: "small q" }, "Anything still on your phone stays there." + (S.state.library.hasCopy ? " The second copy keeps what it already has." : "")),
+      button("btn wide", "Delete " + list.length, doing(async function () {
+        const did = await many("delete", list);
+        closeSheet();
+        const ids = did.map(function (x) { return x.id; });
+        if (L.grid) removeCells(L.grid, ids);
+        L.shapes = {};
+        if (L.tab !== "frame") S.state.library.counts[L.tab] = Math.max(0, S.state.library.counts[L.tab] - ids.length);
+        if (did.length === list.length) toast(plural(ids.length, "deleted", "deleted") + ".");
+        stopPicking();
+        draw();
+        if (after) after(did);
+      })), button("btn2 wide", "Keep " + (list.length === 1 ? "it" : "them"), closeSheet));
+  }
+  /** On a phone this opens its own Share sheet, where "Save Image" puts them in the camera roll. Elsewhere they download. */
+  async function saveOut(list) {
+    const total = list.reduce(function (n, x) { return n + (x.bytes || 0); }, 0);
+    const share = navigator.canShare && matchMedia("(pointer: coarse)").matches && list.length <= 30 && total < 300e6;
+    if (!share) {
+      list.slice(0, 50).forEach(function (x, i) { setTimeout(function () { const a = h("a", { href: "/library/" + x.id + "/original?save", download: x.name, hidden: true }); document.body.appendChild(a); a.click(); document.body.removeChild(a); }, i * 700); });
+      if (list.length > 50) toast("Saving the first 50. Choose the rest after.");
+      return;
+    }
+    toast("Getting " + (list.length === 1 ? "it" : "them") + " ready…");
+    const files = [];
+    for (let i = 0; i < list.length; i += 1) {
+      const r = await fetch("/library/" + list[i].id + "/original", { credentials: "same-origin" });
+      if (!r.ok) throw new Error("One of those couldn't be fetched. Try again.");
+      const b = await r.blob();
+      files.push(new File([b], list[i].name, { type: b.type }));
+    }
+    if (!navigator.canShare({ files: files })) return void saveLinks(list);
+    const send = function () { return navigator.share({ files: files }); };
+    try { await send(); } catch (e) {
+      if (e.name === "AbortError") return;
+      // Getting them took a while, so the phone wants another tap first.
+      sheet("Ready to save", h("p", {}, "Tap below, then pick Save Image."), button("btn wide", "Save " + plural(files.length, "photo"), function () { send().then(closeSheet, function (n) { if (n.name !== "AbortError") saveLinks(list); }); }));
+    }
+  }
+  function saveLinks(list) { sheet("Save", list.map(function (x) { return h("a", { class: "btn2 wide", href: "/library/" + x.id + "/original?save", download: x.name }, x.name); })); }
+
+  /* A full-screen layer over the page, for looking and for swiping. Sheets open on top of it. */
+  let layer = null;
+  function openLayer(node, keys) {
+    closeLayer();
+    layer = { node: node, keys: keys };
+    document.body.appendChild(node);
+    document.documentElement.style.overflow = "hidden";
+    node.focus();
+  }
+  function closeLayer() {
+    if (!layer) return;
+    const was = layer;
+    layer = null;
+    document.body.removeChild(was.node);
+    document.documentElement.style.overflow = "";
+  }
+  document.addEventListener("keydown", function (e) { if (layer && !over.firstChild && layer.keys) layer.keys(e); });
+
+  /** Looking at one: swipe for the next, pinch or double-tap to look closer, swipe down to close. */
+  function openViewer(g, start) {
+    let i = start;
+    let zoom = 1, px = 0, py = 0;
+    const slides = {};
+    const stage = h("div", { class: "vstage" });
+    const top = h("div", { class: "vtop row" });
+    const foot = h("div", { class: "vfoot" });
+    const view = h("div", { class: "viewer", role: "dialog", "aria-modal": "true", "aria-label": "Photo", tabindex: "-1" }, stage, top, foot);
+    const close = function () {
+      const c = g.cells[(g.items[i] || {}).id];
+      closeLayer();
+      if (c) { const r = c.getBoundingClientRect(); if (r.top < 60 || r.bottom > window.innerHeight - 80) c.scrollIntoView({ block: "center" }); }
+    };
+    const place = function (dx, slide) {
+      Object.keys(slides).forEach(function (n) { const s = slides[n]; s.style.transition = slide ? "transform .22s ease-out" : "none"; s.style.transform = "translate3d(calc(" + (n - i) * 100 + "% + " + (dx || 0) + "px),0,0)"; });
+    };
+    const look = function () { const p = slides[i] && slides[i].firstChild; if (p) p.style.transform = zoom === 1 ? "" : "translate3d(" + px + "px," + py + "px,0) scale(" + zoom + ")"; };
+    const slide = function (n) {
+      const x = g.items[n];
+      const s = h("div", { class: "vslide" });
+      if (x.kind === "video") {
+        if (n === i) {
+          const v = h("video", { src: "/library/" + x.id + "/original", controls: true, playsinline: true, preload: "metadata", poster: x.poster ? pictureOf(x, "l") : null });
+          if (!x.poster) v.addEventListener("loadeddata", function () { keepPoster(x, v, g); }, { once: true });
+          s.appendChild(v);
+        } else s.appendChild(cellPicture(x));
+      } else {
+        const img = h("img", { alt: x.name, draggable: "false" });
+        img.style.backgroundImage = "url(" + pictureOf(x, "s") + ")";
+        img.onload = function () { img.style.backgroundImage = ""; };
+        img.onerror = function () { if (img.parentNode) img.parentNode.replaceChild(h("p", { class: "q" }, "This one can't be shown here. Save still gives you the original."), img); };
+        img.src = pictureOf(x, "l");
+        s.appendChild(img);
+      }
+      return s;
+    };
+    const show = function () {
+      if (!g.items.length) return close();
+      i = Math.min(Math.max(i, 0), g.items.length - 1);
+      zoom = 1; px = py = 0;
+      Object.keys(slides).forEach(function (n) {
+        const keep = Math.abs(n - i) <= 1 && g.items[n] && slides[n].id_ === g.items[n].id && g.items[n].kind === "photo";
+        if (!keep) { stage.removeChild(slides[n]); delete slides[n]; }
+      });
+      [i, i + 1, i - 1].forEach(function (n) { if (g.items[n] && !slides[n]) { slides[n] = slide(n); slides[n].id_ = g.items[n].id; stage.appendChild(slides[n]); } });
+      place(0);
+      look();
+      if (i > g.items.length - 8 && g.more) g.load();
+      const x = g.items[i];
       const d = new Date(x.taken);
-      const name = d.toLocaleDateString("en-NZ", { month: "long", year: "numeric" });
-      if (!months.length || months[months.length - 1].name !== name) months.push({ name: name, items: [] });
-      months[months.length - 1].items.push(x);
+      clear(top);
+      put(top, [button("vbtn", "‹", close, { "aria-label": "Close" }), h("div", { class: "grow" }, h("b", {}, d.getDate() + " " + monthName(iso(d).slice(0, 7))), h("p", { class: "small one" }, [x.album, x.addedBy ? "from " + x.addedBy : ""].filter(Boolean).join(", ") || x.name))]);
+      clear(foot);
+      const gone = function (did) { if (did.length) show(); };
+      const act = function (sign, word, work, on) { return button(on ? "vact on" : "vact", [h("span", { "aria-hidden": "true" }, sign), h("span", { class: "small" }, word)], work, { "aria-pressed": on === undefined ? null : String(on) }); };
+      put(foot, x.copy ? [act("⤢", "Fit", function () { fitSheet(x); }), act("✕", "Take off", doing(async function () { await takeOffFrame([x]); show(); }))] : [
+        x.kind === "photo" ? act(x.onFrame ? "♥" : "♡", "Frame", doing(async function () { await heart([x], !x.onFrame); show(); }), x.onFrame) : null,
+        x.kind === "photo" && x.onFrame ? act("⤢", "Fit", function () { fitSheet(x); }) : null,
+        act("→", "Move", function () { moveSheet([x], gone); }), act("↓", "Save", doing(function () { return saveOut([x]); })),
+        S.state.me.role === "admin" ? act("✕", "Delete", function () { deleteSheet([x], gone); }) : null]);
+    };
+    const step = function (n) { if (!g.items[i + n]) { place(0, true); return; } i += n; place(0, true); setTimeout(show, 230); };
+    const fingers = {};
+    let g0 = null;
+    let lastTap = 0;
+    const span = function () { const p = Object.keys(fingers).map(function (k) { return fingers[k]; }); return p.length < 2 ? 0 : Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+    const hold = function () { const w = (zoom - 1) * window.innerWidth / 2, t = (zoom - 1) * window.innerHeight / 2; px = Math.max(-w, Math.min(w, px)); py = Math.max(-t, Math.min(t, py)); };
+    stage.addEventListener("pointerdown", function (e) {
+      if (e.target.tagName === "VIDEO") return;
+      fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      try { stage.setPointerCapture(e.pointerId); } catch (n) { /* fine */ }
+      g0 = { x: e.clientX, y: e.clientY, px: px, py: py, zoom: zoom, span: span(), at: Date.now(), two: Object.keys(fingers).length > 1 };
     });
-    return months.map(function (m) {
-      return h("section", {}, h("h2", { class: "month" }, m.name), h("div", { class: "photos" }, m.items.map(function (x) {
-        return button(x.onFrame ? "loved" : "", x.kind === "video" ? h("span", { class: "vid" }, h("span", { "aria-hidden": "true" }, "▶"), h("span", { class: "small one" }, x.name)) : h("img", { src: "/library/" + x.id + "/s.jpg", alt: x.name, loading: "lazy", onerror: function (e) { const n = h("span", { class: "vid small" }, x.name); if (e.target.parentNode) e.target.parentNode.replaceChild(n, e.target); } }), function () { lookSheet(items, items.indexOf(x)); });
-      })));
+    stage.addEventListener("pointermove", function (e) {
+      if (!fingers[e.pointerId] || !g0) return;
+      fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      const dx = e.clientX - g0.x, dy = e.clientY - g0.y;
+      if (g0.two) {
+        if (g.items[i].kind !== "photo" || !g0.span || Object.keys(fingers).length < 2) return;
+        zoom = Math.max(1, Math.min(5, g0.zoom * span() / g0.span));
+        hold();
+        look();
+      } else if (zoom > 1) { px = g0.px + dx; py = g0.py + dy; hold(); look(); } else {
+        if (!g0.way && Math.abs(dx) + Math.abs(dy) > 10) g0.way = Math.abs(dx) > Math.abs(dy) ? "x" : "y";
+        if (g0.way === "x") place(g.items[i + (dx < 0 ? 1 : -1)] ? dx : dx / 4);
+        else if (g0.way === "y" && dy > 0) stage.style.transform = "translate3d(0," + dy + "px,0)";
+      }
+    });
+    const up = function (e) {
+      if (!fingers[e.pointerId]) return;
+      delete fingers[e.pointerId];
+      if (!g0) return;
+      const dx = e.clientX - g0.x, dy = e.clientY - g0.y, was = g0;
+      stage.style.transform = "";
+      if (was.two) { if (!Object.keys(fingers).length) g0 = null; if (zoom < 1.05) { zoom = 1; px = py = 0; look(); } return; }
+      g0 = null;
+      if (e.type === "pointercancel") return place(0, true);
+      if (was.way === "x" && zoom === 1) return Math.abs(dx) > 60 || Math.abs(dx) / (Date.now() - was.at) > 0.5 ? step(dx < 0 ? 1 : -1) : place(0, true);
+      if (was.way === "y" && dy > 110 && zoom === 1) return close();
+      if (Math.abs(dx) + Math.abs(dy) < 10) {
+        if (Date.now() - lastTap < 320 && g.items[i].kind === "photo") {
+          zoom = zoom > 1 ? 1 : 2.5;
+          px = zoom === 1 ? 0 : (window.innerWidth / 2 - e.clientX) * 1.5;
+          py = zoom === 1 ? 0 : (window.innerHeight / 2 - e.clientY) * 1.5;
+          hold();
+          look();
+          lastTap = 0;
+        } else { lastTap = Date.now(); view.classList.toggle("bare"); }
+      }
+    };
+    stage.addEventListener("pointerup", up);
+    stage.addEventListener("pointercancel", up);
+    put(view, [button("vside left", "‹", function () { step(-1); }, { "aria-label": "Newer" }), button("vside right", "›", function () { step(1); }, { "aria-label": "Older" })]);
+    openLayer(view, function (e) { if (e.key === "Escape") close(); else if (e.key === "ArrowRight") step(1); else if (e.key === "ArrowLeft") step(-1); });
+    show();
+  }
+  /** Videos get their picture from the first phone or computer that can open them. */
+  function posterFrom(video) {
+    return new Promise(function (done) {
+      const scale = Math.min(1, 960 / Math.max(video.videoWidth, video.videoHeight, 1));
+      if (!video.videoWidth) return done(null);
+      const c = document.createElement("canvas");
+      c.width = Math.round(video.videoWidth * scale);
+      c.height = Math.round(video.videoHeight * scale);
+      try { c.getContext("2d").drawImage(video, 0, 0, c.width, c.height); c.toBlob(done, "image/jpeg", 0.8); } catch (e) { done(null); }
     });
   }
-  function lookSheet(items, i) {
-    const x = items[i];
-    const big = x.kind === "video" ? h("video", { src: "/library/" + x.id + "/original", controls: true, playsinline: true, preload: "metadata" }) : h("img", { src: "/library/" + x.id + "/l.jpg", alt: x.name });
-    big.className = "big";
-    const step = function (n, sign, word) { return items[i + n] ? button("btn2", sign, function () { lookSheet(items, i + n); }, { "aria-label": word }) : null; };
-    sheet(new Date(x.taken).toLocaleDateString("en-NZ", { day: "numeric", month: "long", year: "numeric" }), big,
-      x.kind === "photo" ? button(x.onFrame ? "btn wide" : "btn2 wide", x.onFrame ? "♥ On the frame" : "♡ Show on the frame", doing(async function () {
-        await api("POST", "/api/library/" + x.id + "/frame", { on: !x.onFrame });
-        x.onFrame = !x.onFrame;
-        lookSheet(items, i);
-      }), { "aria-pressed": String(x.onFrame) }) : h("p", { class: "small q" }, "If it doesn't play here, save it and open it on your phone."),
-      h("div", { class: "row" }, step(-1, "‹ Newer", "Newer"), h("a", { class: "btn2 grow", href: "/library/" + x.id + "/original?save", download: x.name }, "Save"), step(1, "Older ›", "Older")),
-      h("p", { class: "small q" }, x.name + (x.addedBy ? ", from " + x.addedBy : "")));
+  async function sendPoster(id, blob) {
+    if (!blob) return false;
+    try { return (await fetch("/api/library/" + id + "/poster", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: blob })).ok; } catch (e) { return false; }
   }
-  function frameGrid() {
-    const shown = S.photos.slice(0, S.more || 60);
-    return h("div", { class: "col" }, shown.length ? h("div", { class: "photos" }, shown.map(function (p) { return button("", h("img", { src: "/photos/" + p.id + ".jpg", alt: "Photo added by " + p.addedBy, loading: "lazy" }), function () { photoSheet(p); }); })) : h("p", { class: "q" }, S.state.library.chosen ? "None yet. Open one in Personal or Work and tap the heart." : "None yet."),
-      S.photos.length > shown.length ? button("btn2 wide", "Show more", function () { S.more = (S.more || 60) + 60; draw(); }) : null);
+  async function keepPoster(x, video, g) {
+    if (await sendPoster(x.id, await posterFrom(video))) {
+      x.poster = true;
+      const c = g.cells[x.id];
+      if (c && c.firstChild) c.replaceChild(cellPicture(x), c.firstChild);
+    }
   }
+  function posterOfFile(file) {
+    return new Promise(function (done) {
+      const url = URL.createObjectURL(file);
+      const v = document.createElement("video");
+      const end = function (b) { clearTimeout(late); v.removeAttribute("src"); v.load(); URL.revokeObjectURL(url); done(b); };
+      const late = setTimeout(function () { end(null); }, 8000);
+      v.muted = true;
+      v.playsInline = true;
+      v.preload = "auto";
+      v.onerror = function () { end(null); };
+      v.onloadeddata = function () { v.onseeked = function () { posterFrom(v).then(end); }; v.currentTime = Math.min(0.5, (v.duration || 1) / 3); };
+      v.src = url;
+    });
+  }
+
+  /** How a photo sits on the kitchen screen, shown in the screen's own shape. */
+  function fitSheet(x) {
+    let f = x.focus || null;
+    const src = x.copy ? "/photos/" + x.id + ".jpg" : pictureOf(x, "l");
+    const img = h("img", { src: src, alt: "", draggable: "false" });
+    const back = h("img", { src: pictureOf(x, "s"), alt: "", class: "fback" });
+    const box = h("div", { class: "fbox" }, back, img);
+    const shape = S.shape || 0.563;
+    box.style.width = Math.min(17, 22 * shape) + "rem";
+    box.style.height = Math.min(17, 22 * shape) / shape + "rem";
+    const words = h("p", { class: "small q" });
+    const paint = function () {
+      const same = (img.naturalHeight > img.naturalWidth) === (shape < 1);
+      const fill = f ? f.fill : same;
+      img.style.objectFit = fill ? "cover" : "contain";
+      img.style.objectPosition = f && f.fill ? f.x + "% " + f.y + "%" : "50% 50%";
+      words.textContent = fill ? "Drag the photo to choose what stays in view." : "The whole photo shows, with a soft backdrop.";
+    };
+    img.onload = paint;
+    let d = null;
+    box.addEventListener("pointerdown", function (e) { d = { x: e.clientX, y: e.clientY, fx: f && f.fill ? f.x : 50, fy: f && f.fill ? f.y : 50 }; try { box.setPointerCapture(e.pointerId); } catch (n) { /* fine */ } });
+    box.addEventListener("pointermove", function (e) {
+      if (!d || img.style.objectFit !== "cover") return;
+      const r = box.getBoundingClientRect();
+      const scale = Math.max(r.width / img.naturalWidth, r.height / img.naturalHeight);
+      const over_ = [img.naturalWidth * scale - r.width, img.naturalHeight * scale - r.height];
+      const at = function (from, moved, room) { return room < 2 ? 50 : Math.round(Math.max(0, Math.min(100, from - moved / room * 100))); };
+      f = { fill: true, x: at(d.fx, e.clientX - d.x, over_[0]), y: at(d.fy, e.clientY - d.y, over_[1]) };
+      paint();
+    });
+    const stop = function () { d = null; };
+    box.addEventListener("pointerup", stop);
+    box.addEventListener("pointercancel", stop);
+    sheet("On the frame", box, words, h("div", { class: "row" }, button("btn2 grow", "Fill the screen", function () { f = { fill: true, x: 50, y: 50 }; paint(); }), button("btn2 grow", "Show all of it", function () { f = { fill: false }; paint(); })),
+      button("btn wide", "Save", doing(async function () { await api("POST", "/api/library/" + x.id + "/focus", f || {}); x.focus = f; closeSheet(); toast("The frame will show it like that."); })));
+  }
+
+  /* ---- Swiping: 20 at a time, for tidying up or for choosing what's on the frame ---- */
+  function tidySheet() {
+    const folder = L.tab;
+    const shape = L.shapes[folder] || { months: [], screens: 0 };
+    const left = shape.months.filter(function (m) { return m.left; });
+    const total = shape.months.reduce(function (n, m) { return n + m.n; }, 0);
+    const togo = left.reduce(function (n, m) { return n + m.left; }, 0);
+    const begin = function (what, name) { return function () { closeSheet(); swipe({ folder: folder, what: what, name: name, tidy: true }); }; };
+    sheet("Tidy up", total ? h("div", { class: "col" }, bar((total - togo) / total * 100, "Sorted"), h("p", {}, togo ? plural(total - togo, "photo") + " sorted, " + togo.toLocaleString() + " to go. Do as few as you like." : "All sorted. Nice.")) : h("p", {}, "Nothing here yet."),
+      togo ? button("btn wide", "Do 20", begin("any", "Newest")) : null,
+      shape.screens ? button("btn2 wide", "Screenshots first (" + shape.screens + ")", begin("screens", "Screenshots")) : null,
+      left.length ? h("h2", { class: "t" }, "Or pick a month") : null,
+      left.length ? h("section", { class: "card" }, left.slice(0, 60).map(function (m) { return button("link", [h("span", { class: "grow" }, monthName(m.month)), h("span", { class: "q small" }, m.left + " to go")], begin(m.month, monthName(m.month))); })) : null,
+      h("p", { class: "small q" }, "This tidies the copies on your server. It can't delete from the phone itself."));
+  }
+  function swipeFrame(folder) { swipe({ folder: folder, what: "frame", name: "For the frame", tidy: false }); }
+  async function swipe(job) {
+    let list;
+    try { list = (await api("GET", "/api/library/next?folder=" + job.folder + "&what=" + job.what)).items; } catch (e) { note(e); return void toast(e.message); }
+    if (!list.length) return void sheet(job.name, h("p", {}, job.tidy ? "All sorted here." : "You've been through them all. New ones will show up here."), button("btn wide", "OK", closeSheet));
+    const said = []; // { x, way } in order
+    const stage = h("div", { class: "sstage" });
+    const count = h("p", { class: "grow", "aria-live": "polite" });
+    const dots = h("div", { class: "sdots", "aria-hidden": "true" });
+    const foot = h("div", { class: "sfoot" });
+    const view = h("div", { class: "viewer swiper", role: "dialog", "aria-modal": "true", "aria-label": job.name, tabindex: "-1" }, h("div", { class: "vtop row" }, button("vbtn", "‹", function () { finish(); }, { "aria-label": "Finish" }), count), dots, stage, foot);
+    let busy = false;
+    const card = function (x) {
+      const c = h("div", { class: "scard" }, x.kind === "video" ? h("video", { src: "/library/" + x.id + "/original", playsinline: true, controls: true, preload: "metadata", poster: x.poster ? pictureOf(x, "l") : null }) : h("img", { src: pictureOf(x, "l"), alt: x.name, draggable: "false" }), h("b", { class: "stamp yes" }, job.tidy ? "Keep" : "♥"), h("b", { class: "stamp no" }, job.tidy ? "Delete" : "Not this one"));
+      let d = null;
+      c.addEventListener("pointerdown", function (e) { if (e.target.tagName === "VIDEO" && e.offsetY > e.target.clientHeight - 60) return; d = { x: e.clientX, y: e.clientY, at: Date.now() }; try { c.setPointerCapture(e.pointerId); } catch (n) { /* fine */ } });
+      c.addEventListener("pointermove", function (e) {
+        if (!d) return;
+        const dx = e.clientX - d.x;
+        c.style.transition = "none";
+        c.style.transform = "translate3d(" + dx + "px," + (e.clientY - d.y) / 4 + "px,0) rotate(" + dx / 28 + "deg)";
+        c.querySelector(".yes").style.opacity = Math.max(0, Math.min(1, dx / 90));
+        c.querySelector(".no").style.opacity = Math.max(0, Math.min(1, -dx / 90));
+      });
+      const end = function (e) {
+        if (!d) return;
+        const dx = e.clientX - d.x;
+        const quick = Math.abs(dx) > 35 && Math.abs(dx) / (Date.now() - d.at) > 0.6;
+        d = null;
+        if (e.type === "pointerup" && (Math.abs(dx) > 95 || quick)) return answer(dx > 0 ? "yes" : "no");
+        c.style.transition = "transform .2s";
+        c.style.transform = "";
+        c.querySelector(".yes").style.opacity = c.querySelector(".no").style.opacity = 0;
+      };
+      c.addEventListener("pointerup", end);
+      c.addEventListener("pointercancel", end);
+      return c;
+    };
+    const show = function () {
+      const n = said.length;
+      if (n >= list.length) return finish();
+      clear(stage).appendChild(card(list[n]));
+      if (list[n + 1] && list[n + 1].kind === "photo") new Image().src = pictureOf(list[n + 1], "l");
+      count.textContent = job.name + ", " + (n + 1) + " of " + list.length;
+      clear(dots);
+      list.forEach(function (x, i) { dots.appendChild(h("i", { class: i < n ? said[i].way : i === n ? "at" : "" })); });
+      clear(foot);
+      const act = function (cls, word, work) { return button(cls, word, work); };
+      put(foot, [act("btn2 grow", job.tidy ? "✕ Delete" : "Not this one", function () { answer("no"); }), act("btn2", "Undo", undo), job.tidy ? act("btn2", job.folder === "work" ? "To Personal" : "To Work", function () { answer("move"); }) : null, act("btn grow", job.tidy ? "Keep" : "♥ Yes", function () { answer("yes"); })]);
+      foot.children[1].disabled = !n;
+    };
+    const answer = function (way) {
+      if (busy || said.length >= list.length) return;
+      busy = true;
+      const c = stage.firstChild;
+      said.push({ x: list[said.length], way: way });
+      c.style.transition = "transform .2s ease-in,opacity .2s";
+      c.style.transform = way === "move" ? "translate3d(0,-120%,0)" : "translate3d(" + (way === "yes" ? 130 : -130) + "%,0,0) rotate(" + (way === "yes" ? 14 : -14) + "deg)";
+      c.style.opacity = 0;
+      setTimeout(function () { busy = false; if (layer && layer.node === view) show(); }, 190);
+    };
+    const undo = function () { if (!busy && said.length) { said.pop(); show(); } };
+    // Nothing happens to any photo until here, so Undo works all the way through.
+    const finish = doing(async function () {
+      const of = function (way) { return said.filter(function (s) { return s.way === way; }).map(function (s) { return s.x; }); };
+      const yes = of("yes"), no = of("no"), moved = of("move");
+      if (!said.length) return closeLayer();
+      clear(foot);
+      clear(dots);
+      count.textContent = "Saving…";
+      try {
+        if (yes.length) await many(job.tidy ? "keep" : "frame", yes);
+        if (moved.length) { const m = await many("move", moved, { folder: job.folder === "work" ? "personal" : "work" }); if (m.length) await many("keep", m); }
+        if (!job.tidy && no.length) await many("pass", no);
+      } catch (e) {
+        show_again();
+        throw e;
+      }
+      said.splice(0, said.length);
+      freshPhotos();
+      count.textContent = "Done";
+      const again = button("btn wide", "Do 20 more", function () { closeLayer(); swipe(job); });
+      const out = button("btn2 wide", "That's enough", function () { closeLayer(); load(); });
+      const words = [yes.length ? yes.length + (job.tidy ? " kept" : " on the frame") : "", moved.length ? moved.length + " moved" : ""].filter(Boolean).join(", ");
+      const summary = h("div", { class: "sdone col" }, bigger(job.tidy ? "Nice. " + (yes.length + no.length + moved.length) + " sorted." : "Nice.", 2), words ? h("p", {}, words + ".") : null);
+      clear(stage).appendChild(summary);
+      if (job.tidy && no.length) {
+        let drop = no.slice();
+        const go = button("btn wide", "", doing(async function () {
+          const did = drop.length ? await many("delete", drop) : [];
+          const keep = no.filter(function (x) { return drop.indexOf(x) < 0; });
+          if (keep.length) await many("keep", keep);
+          clear(ask);
+          put(ask, [h("p", {}, plural(did.length, "deleted", "deleted") + "."), again, out]);
+        }));
+        const label = function () { go.textContent = drop.length ? "Delete " + drop.length : "Keep them all"; };
+        const ask = h("div", { class: "col" }, h("p", {}, "Last look. These get deleted for good. Tap one to keep it."), h("div", { class: "photos" }, no.map(function (x) {
+          const c = button("going", cellPicture(x), function () { const at = drop.indexOf(x); if (at >= 0) drop.splice(at, 1); else drop.push(x); c.className = at >= 0 ? "" : "going"; label(); }, { "aria-label": x.name });
+          return c;
+        })), go, button("btn2 wide", "Not now", function () { closeLayer(); load(); }));
+        label();
+        summary.appendChild(ask);
+      } else put(summary, [again, out]);
+    });
+    const show_again = function () { show(); };
+    openLayer(view, function (e) {
+      if (e.key === "Escape") finish();
+      else if (!foot.firstChild) return;
+      else if (e.key === "ArrowRight") answer("yes");
+      else if (e.key === "ArrowLeft") answer("no");
+      else if (e.key === "z" || e.key === "Backspace") undo();
+    });
+    show();
+  }
+
   /** Before a place for photos is chosen: only the frame's, made smaller. */
   function framePage() {
     const input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true });
     input.addEventListener("change", doing(function () { return sendPhotos(Array.prototype.slice.call(input.files)); }));
-    return ppage("Photos", null, h("p", {}, "The ones you add here show on the kitchen screen."), input, button("btn wide", "Add photos", function () { input.click(); }, { id: "add-photos" }), frameGrid(),
+    const shown = S.photos.slice(0, S.more || 60);
+    return ppage("Photos", null, h("p", {}, "The ones you add here show on the kitchen screen."), input, button("btn wide", "Add photos", function () { input.click(); }, { id: "add-photos" }),
+      shown.length ? h("div", { class: "photos" }, shown.map(function (p) { return button("", h("img", { src: "/photos/" + p.id + ".jpg", alt: "Photo added by " + p.addedBy, loading: "lazy" }), function () { photoSheet(p); }); })) : h("p", { class: "q" }, "None yet."),
+      S.photos.length > shown.length ? button("btn2 wide", "Show more", function () { S.more = (S.more || 60) + 60; draw(); }) : null,
       S.state.me.role === "admin" ? h("section", { class: "card" }, h("p", {}, h("b", {}, "Want to keep all your photos here?")), h("p", { class: "q" }, "On the server, open BooBooHome's window, then Photos, and choose a place.")) : null);
   }
   function photoSheet(p) {
-    const img = h("img", { src: "/photos/" + p.id + ".jpg", alt: "", class: "big" });
-    const kept = S.state.library.chosen;
-    sheet("On the frame", img, button("btn2 wide", kept ? "Take it off the frame" : "Take it out", confirming(kept ? "Tap again to take it off" : "Tap again to take it out", async function () { await api("DELETE", "/api/photos/" + p.id); L.lists = {}; closeSheet(); await loadPhotos(); draw(); })), kept ? h("p", { class: "small q" }, "It stays in your other photos.") : null);
+    sheet("On the frame", h("img", { src: "/photos/" + p.id + ".jpg", alt: "", class: "big" }), button("btn2 wide", "Take it out", confirming("Tap again to take it out", async function () { await api("DELETE", "/api/photos/" + p.id); closeSheet(); await loadPhotos(); draw(); })));
   }
-  function sized(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB"; }
-  function whereSheet(files) {
-    const total = files.reduce(function (n, f) { return n + f.size; }, 0);
-    const videos = files.filter(function (f) { return f.type.indexOf("video/") === 0; }).length;
-    const photos = files.length - videos;
-    let frame = false;
+  function fileSize(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB"; }
+  /** A small picture of a file on this phone. One at a time, so a big pick doesn't fill its memory. */
+  function thumb(file) {
+    return new Promise(function (done) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      const end = function (c) { URL.revokeObjectURL(url); img.src = ""; done(c); };
+      img.onload = function () {
+        const side = 200;
+        const s = Math.min(img.naturalWidth, img.naturalHeight);
+        const c = document.createElement("canvas");
+        c.width = c.height = side;
+        try { c.getContext("2d").drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, side, side); } catch (e) { return end(null); }
+        end(c);
+      };
+      img.onerror = function () { end(null); };
+      img.src = url;
+    });
+  }
+  /** What's about to go: a look at each one, tap to leave it out, and where it's going. */
+  function sendSheet(files) {
+    let folder = "personal";
+    try { if (localStorage.getItem("booboo-send") === "work") folder = "work"; } catch (e) { /* fine */ }
+    if (L.tab === "work") folder = "work";
+    let album = L.album && L.tab === folder ? L.album : "";
+    const out = {};
+    let have = [];
+    const cells = files.map(function (f, i) {
+      const c = button("", h("span", { class: "vid small" }, h("span", { class: "one" }, f.type.indexOf("video/") === 0 ? "▶ " + f.name : f.name)), function () { out[i] = !out[i]; paint(); }, { "aria-label": f.name });
+      return c;
+    });
+    const words = h("p", { "aria-live": "polite" });
+    const go = button("btn wide", "", function () {
+      const list = chosen();
+      if (!list.length) return;
+      try { localStorage.setItem("booboo-send", folder); } catch (e) { /* fine */ }
+      const to = album === "\n" ? name.value.trim() : album;
+      if (album === "\n" && !to) return void name.focus();
+      closeSheet();
+      Object.assign(L, { tab: folder, only: "", month: "", album: "" });
+      sendAll(list, folder, tick.checked, to);
+    });
     const tick = h("input", { type: "checkbox" });
-    tick.addEventListener("change", function () { frame = tick.checked; });
-    const to = function (folder, name, about) { return button("btn wide", name, function () { closeSheet(); L.tab = folder; sendAll(files, folder, frame); }, { "aria-label": name + ". " + about }); };
-    sheet("Where do they go?", h("p", {}, [photos ? photos + (photos === 1 ? " photo" : " photos") : "", videos ? videos + (videos === 1 ? " video" : " videos") : ""].filter(Boolean).join(" and ") + ", " + sized(total) + "."),
-      photos ? h("label", { class: "tick row" }, tick, h("span", { class: "grow" }, "Also show on the frame")) : null,
-      to("personal", "Personal", "Family photos"), to("work", "Work", "Business photos"), h("p", { class: "small q" }, "They go at full size, and stay on your phone too."));
+    const name = h("input", { type: "text", maxlength: 60, autocomplete: "off", placeholder: "Such as Rings" });
+    const nameField = field("New album's name", name);
+    const chosen = function () { return files.filter(function (f, i) { return !out[i] && !have[i]; }); };
+    const where = h("div", { class: "col" });
+    const paint = function () {
+      const list = chosen();
+      const known = have.filter(Boolean).length;
+      cells.forEach(function (c, i) { c.className = have[i] ? "there" : out[i] ? "left" : "picked"; c.disabled = Boolean(have[i]); });
+      words.textContent = (known ? plural(known, "is", "are") + " already saved. " : "") + (list.length ? "Tap any to leave out." : known ? "Nothing new to send." : "None chosen.");
+      go.textContent = list.length ? "Send " + list.length + " (" + fileSize(list.reduce(function (n, f) { return n + f.size; }, 0)) + ")" : "Nothing to send";
+      go.disabled = !list.length;
+    };
+    const check = async function () {
+      const at = folder;
+      try { const r = await api("POST", "/api/library/have", { folder: folder, files: files.map(function (f) { return { name: f.name, size: f.size }; }) }); if (at === folder) have = r.have; } catch (e) { have = []; }
+      paint();
+    };
+    const drawWhere = function () {
+      const albums = (L.shapes[folder] || { albums: [] }).albums;
+      clear(where);
+      put(where, [h("div", { class: "chips" }, [["personal", "Personal"], ["work", "Work"]].map(function (x) { return button("chip", x[1], function () { folder = x[0]; album = ""; have = []; drawWhere(); check(); if (!L.shapes[folder]) loadShape(folder).then(drawWhere); }, { "aria-pressed": String(folder === x[0]) }); })),
+        field("Album", chooser("Album", [["", "None, just by date"]].concat(albums.map(function (a) { return [a.name, a.name]; }), [["\n", "A new album…"]]), album, function (v) { album = v; drawWhere(); })), album === "\n" ? nameField : null]);
+    };
+    const grid = h("div", { class: "photos sendgrid" }, cells);
+    const box = sheet("Send these?", words, grid, where, h("label", { class: "tick row" }, tick, h("span", { class: "grow" }, "Also show the photos on the frame")), go, h("p", { class: "small q" }, "They go at full size, and stay on your phone too."));
+    drawWhere();
+    if (!L.shapes[folder]) loadShape(folder).then(drawWhere);
+    paint();
+    check();
+    (async function () {
+      for (let i = 0; i < files.length && i < 200 && document.contains(box); i += 1) {
+        if (files[i].type.indexOf("video/") === 0) continue;
+        const c = await thumb(files[i]);
+        if (c) cells[i].replaceChild(c, cells[i].firstChild);
+      }
+    })();
   }
   function sendCard() {
     const j = L.send;
     const pct = j.total ? j.sent / j.total * 100 : 0;
     return h("section", { class: "card col", id: "sending", "aria-live": "off" }, h("p", {}, h("b", {}, j.waiting ? "Waiting for the connection…" : "Sending " + Math.min(j.i + 1, j.n) + " of " + j.n)), bar(pct, "Sent"),
-      h("p", { class: "small q" }, sized(j.sent) + " of " + sized(j.total) + ". Keep BooBooHome open until it's done."), button("btn2 wide", "Stop", function () { j.stop = true; }));
+      h("p", { class: "small q" }, fileSize(j.sent) + " of " + fileSize(j.total) + ". Keep BooBooHome open until it's done."), button("btn2 wide", "Stop", function () { j.stop = true; }));
   }
   function drawSend() { const c = document.getElementById("sending"); if (c && L.send) c.parentNode.replaceChild(sendCard(), c); }
   function rest(ms) { return new Promise(function (go) { setTimeout(go, ms); }); }
   /** Sends photos one after another, in pieces. A lost connection waits and carries on from where it was. */
-  async function sendAll(files, folder, frame) {
+  async function sendAll(files, folder, frame, album) {
     const j = L.send = { n: files.length, i: 0, sent: 0, total: files.reduce(function (n, f) { return n + f.size; }, 0), waiting: false, stop: false };
     let fresh = 0;
     let had = 0;
@@ -1224,7 +1929,7 @@
       drawSend();
       for (let go = 0; go < 3; go += 1) {
         try {
-          const s = await keepTrying(function () { return api("POST", "/api/library/start", { folder: folder, name: f.name, size: f.size, taken: f.lastModified, frame: frame }); });
+          const s = await keepTrying(function () { return api("POST", "/api/library/start", { folder: folder, name: f.name, size: f.size, taken: f.lastModified, frame: frame, album: album || undefined }); });
           if (s.have) { had += 1; break; }
           let at = s.at;
           while (at < f.size) {
@@ -1236,6 +1941,7 @@
           }
           const done = await keepTrying(function () { return api("POST", "/api/library/finish", { key: s.key }); });
           if (done.have) had += 1; else fresh += 1;
+          if (!done.have && f.type.indexOf("video/") === 0) await sendPoster(done.id, await posterOfFile(f));
           break;
         } catch (e) {
           if (j.stop) break;
@@ -1251,8 +1957,7 @@
     document.removeEventListener("visibilitychange", again);
     if (awake) try { awake.release(); } catch (e) { /* already off */ }
     L.send = null;
-    L.lists = {};
-    await loadLibrary();
+    freshPhotos();
     await loadPhotos();
     drawPhotos();
     const words = [fresh ? fresh + " saved." : "", had ? had + (had === 1 ? " was" : " were") + " already there." : "", missed.length ? missed.length + " didn't go: " + missed[0] : "", halt, j.stop ? "Stopped. Pick them again to carry on." : ""].filter(Boolean).join(" ");

@@ -20,7 +20,7 @@ const { makeMonitor } = require("./monitor");
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
 const HEADERS = {
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
 };
@@ -301,12 +301,32 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
 
     /* Photos */
-    "GET /api/photos": ["family", () => ({ photos: library.frame() })],
+    "GET /api/photos": ["family", (c) => {
+      // The kitchen screen says what shape it is, so phones can show how a photo will sit on it.
+      const [w, h] = [Number(c.query.get("w")), Number(c.query.get("h"))];
+      if (c.screen && w > 200 && h > 200 && w < 10000 && h < 10000) {
+        const shape = Math.round((w / h) * 1000) / 1000;
+        if (store.setting("frame_shape") !== shape) store.setSetting("frame_shape", shape);
+      }
+      return { photos: library.frame(), shape: store.setting("frame_shape", 0.563) };
+    }],
     "DELETE /api/photos/:id": ["signed", async (c) => {
       await library.takeOff(c.params.id);
       return { ok: true };
     }],
-    "GET /api/library": ["signed", (c) => ({ ...library.list(c.query.get("folder"), c.query.get("before")), about: library.summary() })],
+    "GET /api/library": ["signed", (c) => ({ ...library.list(c.query.get("folder"), c.query.get("before"), { only: c.query.get("only"), album: c.query.get("album"), month: c.query.get("month") }), about: library.summary() })],
+    "GET /api/library/shape": ["signed", (c) => library.shape(c.query.get("folder"))],
+    "GET /api/library/next": ["signed", (c) => ({ items: library.next(c.query.get("folder"), c.query.get("what")) })],
+    "POST /api/library/have": ["signed", (c) => ({ have: library.have(c.body) })],
+    // Deleting is for good, so it's only for admins.
+    "POST /api/library/many": ["signed", (c) => {
+      if (c.body.do === "delete" && c.user.role !== "admin") throw new Problem(403, "Only an admin login can delete photos.");
+      return library.many(c.body, c.user);
+    }],
+    "POST /api/library/:id/focus": ["signed", (c) => {
+      library.setFocus(c.params.id, c.body);
+      return { ok: true };
+    }],
     "POST /api/library/start": ["signed", (c) => library.startSending(c.body, c.user)],
     "POST /api/library/finish": ["signed", (c) => library.finishSending(c.body.key, c.user)],
     "POST /api/library/:id/frame": ["signed", async (c) => {
@@ -539,6 +559,12 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           allow("signed");
           return json(200, library.takePiece(piece[1], Number(url.searchParams.get("at")), await readBody(request, library.CHUNK), user));
         }
+        const poster = request.method === "POST" && /^\/api\/library\/([0-9a-f-]{36})\/poster$/.exec(url.pathname);
+        if (poster) {
+          allow("signed");
+          await library.setPoster(poster[1], await readBody(request, 2 * 1024 * 1024));
+          return json(200, { ok: true });
+        }
         const kept = reading && /^\/library\/([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original)$/.exec(url.pathname);
         if (kept) {
           allow("signed");
@@ -547,10 +573,10 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=86400" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }
-        const picture = /^\/photos\/([0-9a-f-]{36})\.jpg$/.exec(url.pathname);
+        const picture = /^\/photos\/([0-9a-f-]{36})(-b)?\.jpg$/.exec(url.pathname);
         if (picture && reading) {
           allow("family");
-          const body = await library.preview(picture[1], "l", { frameOnly: true });
+          const body = await library.preview(picture[1], picture[2] ? "b" : "l", { frameOnly: true });
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800, immutable" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }

@@ -56,6 +56,13 @@ const MIGRATIONS = [
   create index library_bytes on library (bytes);
   create index library_source on library (source);
   `,
+  // Sorting: when someone said to keep it, or passed it by for the frame. "focus" is how it sits on the frame; "poster" is 1 when a video has a picture.
+  `
+  alter table library add column kept_at integer;
+  alter table library add column passed_at integer;
+  alter table library add column focus text;
+  alter table library add column poster integer not null default 0;
+  `,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */
