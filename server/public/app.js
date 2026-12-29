@@ -157,8 +157,8 @@
     if (!S.start) S.start = today();
     if (S.page === "business" && !hasBusiness()) S.page = "";
     if (S.page === "heat" && !state.heat.linked) S.page = "";
-    if (!S.page) S.page = atScreen() ? "photo" : "today";
-    await Promise.all([loadEvents(), loadWeather(), loadPhotos()]);
+    if (!S.page) S.page = "home";
+    await Promise.all([loadEvents(), loadWeather(), loadPhotos(), loadHome()]);
     startLive();
     draw();
     if (state.me && location.hash === "#reports") {
@@ -193,6 +193,11 @@
       if (live && live.readyState === 2) { stopLive(); setTimeout(load, 5000); }
     });
     live.addEventListener("changed", async function (e) {
+      if (e.data === "home") {
+        await loadHome();
+        if (!over.firstChild) drawHome();
+        return;
+      }
       if (e.data === "events") await loadEvents();
       else if (e.data === "weather") await loadWeather();
       else if (e.data === "photos") {
@@ -206,7 +211,7 @@
         if (S.page !== "business") return;
       }
       else if (e.data === "heat") {
-        if (S.page !== "heat" || over.firstChild) { T.at = 0; return; }
+        if ((S.page !== "heat" && S.page !== "home") || over.firstChild) { T.at = 0; return; }
         await loadHeat();
         return;
       }
@@ -250,11 +255,14 @@
     fit();
     const pages = atScreen() ? kitchen : phone;
     const scroll = window.pageYOffset;
-    const list = app.querySelector(".kitchen .reports");
-    const down = list ? list.scrollTop : 0;
-    clear(app).appendChild((pages[S.page] || pages.home || pages.today)());
+    // Places that scroll on their own keep their spot.
+    const scrollers = ".reports,.hrows,.mealpage,.lscroll";
+    const was = draw.page === S.page ? [].map.call(app.querySelectorAll(scrollers), function (n) { return n.scrollTop; }) : [];
+    draw.page = S.page;
+    clear(app).appendChild((pages[S.page] || pages.home)());
+    fitHome();
     window.scrollTo(0, scroll);
-    if (down && app.querySelector(".kitchen .reports")) app.querySelector(".kitchen .reports").scrollTop = down;
+    [].forEach.call(app.querySelectorAll(scrollers), function (n, i) { if (was[i]) n.scrollTop = was[i]; });
   }
   function go(page) {
     S.page = page;
@@ -490,15 +498,6 @@
     const w = S.weather;
     return w ? w.now.words + ", " + w.now.temp + "°" : "";
   }
-  /** From 2 pm the bags are for tomorrow; before that, for today. */
-  function packCard(cls) {
-    const w = S.weather;
-    if (!w) return null;
-    const later = now().getHours() >= 14;
-    const p = later ? w.packTomorrow : w.packToday;
-    if (!p) return null;
-    return h("section", { class: "card col " + (cls || "") }, h("p", { class: "q" }, (later ? "Pack for tomorrow" : "Clothes for today") + ", " + p.min + "° to " + p.max + "°"), bigger(p.wear, 1.5), p.extra ? h("p", {}, "Plus " + p.extra + ".") : null, p.note ? h("p", { class: "q" }, p.note) : null);
-  }
   function bigger(words, size) {
     const p = h("p", { class: "t" }, words);
     p.style.fontSize = size + "rem";
@@ -568,12 +567,6 @@
     return h("div", { class: "row mkeys" }, step(-4, "−", "quieter"), step(4, "+", "louder"));
   }
   /** What's on, for the home page. Only there while something plays. */
-  function musicStrip() {
-    if (!musicOn() || !M.now) return null;
-    const g = M.now.filter(function (x) { return x.playing; })[0];
-    if (!g) return null;
-    return h("section", { class: "card row mstrip" }, button("row grow", [cover(g.art, "tiny"), h("div", { class: "grow" }, h("p", { class: "one" }, h("b", {}, g.title || "Playing")), h("p", { class: "q small one" }, [g.artist, roomNames(g)].filter(Boolean).join(" · ")))], function () { go("music"); }, { "aria-label": "Open music" }), playKeys(g, true));
-  }
   /** One tap for where it plays: a room by itself, or everywhere. */
   function roomPicker(g) {
     const rooms = allRooms();
@@ -736,7 +729,7 @@
   function musicBody() { return h("div", { class: "music" }, nowCard(), h("div", { class: "mlib", id: "mlib" }, library())); }
   /** Redraws, keeping the place in the list, and never while someone's typing. */
   function drawMusic(top) {
-    if (S.page !== "music" && S.page !== "home" && S.page !== "today") return;
+    if (S.page !== "music" && S.page !== "home") return;
     if (document.activeElement && document.activeElement.id === "music-words") {
       const card = document.querySelector(".mnow");
       if (card) card.parentNode.replaceChild(nowCard(), card);
@@ -777,7 +770,7 @@
   // While music is on show, look every few seconds, so songs change by themselves.
   setInterval(function () {
     if (!musicOn() || document.hidden || M.busy || dragging) return;
-    const near = S.page === "music" || S.page === "home" || S.page === "today";
+    const near = S.page === "music" || S.page === "home";
     if (!near || Date.now() - M.at < (M.problem ? 20000 : S.page === "music" ? 4000 : 9000)) return;
     M.busy = true;
     const was = JSON.stringify([M.now, M.problem]);
@@ -843,7 +836,7 @@
     const was = JSON.stringify([T.now, T.problem]);
     T.at = Date.now();
     try { T.now = await api("GET", "/api/heat"); T.problem = ""; } catch (e) { note(e); T.problem = e.message; }
-    if (S.page === "heat" && !over.firstChild && !T.wait && JSON.stringify([T.now, T.problem]) !== was) draw();
+    if ((S.page === "heat" || S.page === "home") && !over.firstChild && !T.wait && JSON.stringify([T.now, T.problem]) !== was) draw();
   }
   setInterval(function () { if (S.page === "heat" && !document.hidden && Date.now() - T.at > 30000) loadHeat(); }, 1000);
   function sendHeat(where, body) {
@@ -940,19 +933,571 @@
     }).catch(function (e) { found.textContent = e.message; });
   }
 
+  /* ---- Home: everything at a glance. The same widgets on the kitchen screen and on phones, in the order the family put them. ---- */
+  const H = { trim: 0, edit: false, tab: "todo", week: "", saving: false };
+  async function loadHome() { try { S.home = await api("GET", "/api/home"); } catch (e) { note(e); } }
+  /** Sends a change, then shows how things are now. */
+  async function change(method, where, body) {
+    const r = await api(method, where, body);
+    await loadHome();
+    drawHome();
+    return r;
+  }
+  function drawHome() {
+    if (S.page === "lists") return drawLists();
+    if (["home", "meals", "week"].indexOf(S.page) >= 0) draw();
+  }
+  const WIDGETS = {
+    weather: ["Weather and clock", weatherWidget], pack: ["What to pack", packWidget], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], todo: ["To do", todoWidget],
+    groceries: ["Groceries", groceryWidget], house: ["Due around the house", houseWidget], habits: ["Habits", habitWidget], photo: ["Photos", photoWidget], music: ["Music", musicWidget],
+    heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", null],
+  };
+  const widgetName = function (w) { return w === "business" ? shortName(businessName()) : WIDGETS[w][0]; };
+  function widgetReady(w) {
+    if (!WIDGETS[w] || !WIDGETS[w][1]) return false;
+    if (w === "music") return musicOn();
+    if (w === "heat") return S.state.heat.linked;
+    if (w === "business") return hasBusiness();
+    return true;
+  }
+  function homeWidgets() { return (S.home ? S.home.layout : []).filter(function (x) { return widgetReady(x.w); }); }
+  /** Puts the widgets in rows that always fill the width, so there's never a gap. */
+  function homeBody() {
+    if (!S.home) return h("p", { class: "q" }, "Loading…");
+    const wide = window.innerWidth > window.innerHeight;
+    const across = wide ? 12 : 6;
+    const list = homeWidgets();
+    const rows = [];
+    let row = null;
+    let used = 0;
+    list.forEach(function (x, i) {
+      if (!row || used + x.size > across) { row = []; rows.push(row); used = 0; }
+      row.push(h("div", { class: "w w" + x.size + " w-" + x.w, "data-w": x.w }, H.edit ? editBar(x, i, list) : null, WIDGETS[x.w][1](x.size)));
+      used += x.size;
+    });
+    return h("div", { class: "hrows" + (H.edit ? " editing" : "") }, rows.map(function (r, i) { return h("div", { class: "hrow" + (r.some(function (n) { return /w-photo|w-week/.test(n.className); }) ? " tall" : "") + (list.length && i === rows.length - 1 ? " last" : "") }, r); }), H.edit ? homeTray() : null);
+  }
+  /* Changing what's on Home: move, resize, take off, put back. */
+  async function saveLayout(list) {
+    // Ones that aren't showing (nothing linked yet) keep their place at the end.
+    const hidden = S.home.layout.filter(function (x) { return !widgetReady(x.w); });
+    S.home.layout = list.concat(hidden);
+    draw();
+    try { await api("PUT", "/api/home/layout", { layout: S.home.layout }); } catch (e) { toast(e.message); await loadHome(); draw(); }
+  }
+  function editBar(x, i, list) {
+    const move = function (n) { return function () { const l = list.slice(); l.splice(i + n, 0, l.splice(i, 1)[0]); saveLayout(l); }; };
+    const size = function () { const l = list.slice(); l[i] = { w: x.w, size: { 2: 3, 3: 6, 6: 2 }[x.size] }; saveLayout(l); };
+    const grip = h("div", { class: "ebar row" }, h("b", { class: "grow one small" }, "⠿ " + widgetName(x.w)), i ? button("ebtn", atScreen() ? "‹" : "↑", move(-1), { "aria-label": "Move " + widgetName(x.w) + " earlier" }) : null, i < list.length - 1 ? button("ebtn", atScreen() ? "›" : "↓", move(1), { "aria-label": "Move " + widgetName(x.w) + " later" }) : null,
+      atScreen() ? button("ebtn", "⤢", size, { "aria-label": "Change the size" }) : null, button("ebtn", "✕", function () { saveLayout(list.filter(function (y) { return y !== x; })); }, { "aria-label": "Take " + widgetName(x.w) + " off" }));
+    dragTo(grip, { label: widgetName(x.w), zones: "[data-w]", drop: function (zone) {
+      const l = list.filter(function (y) { return y !== x; });
+      const at = list.findIndex(function (y) { return y.w === zone.getAttribute("data-w"); });
+      l.splice(at, 0, x);
+      saveLayout(l);
+    } });
+    return grip;
+  }
+  function homeTray() {
+    const on = homeWidgets().map(function (x) { return x.w; });
+    const off = Object.keys(WIDGETS).filter(function (w) { return widgetReady(w) && on.indexOf(w) < 0; });
+    return h("section", { class: "card col" }, h("p", {}, h("b", {}, off.length ? "Tap to put on Home" : "Everything's on Home")), off.length ? h("div", { class: "chips" }, off.map(function (w) { return button("chip", "+ " + widgetName(w), function () { saveLayout(homeWidgets().concat({ w: w, size: w === "week" ? 6 : 3 })); }); })) : null);
+  }
+  /** Shortens the lists a little at a time until everything on Home fits on the screen at once. */
+  function fitHome() {
+    if (!atScreen() || S.page !== "home" || H.edit) return;
+    for (H.trim = 0; H.trim <= 3; H.trim += 1) {
+      const old = document.querySelector(".hrows");
+      if (!old) return;
+      const body = homeBody();
+      old.parentNode.replaceChild(body, old);
+      if (body.scrollHeight <= body.clientHeight + 1) return;
+    }
+    H.trim = 3;
+  }
+  function editButton() { return button(H.edit ? "btn" : "btn2", H.edit ? "Done" : "Change", function () { H.edit = !H.edit; draw(); }); }
+
+  /**
+   * Press, then drag. With a finger there's a short hold first, so lists still scroll.
+   * zones: what it can be dropped on; drop: what to do with the one it landed on.
+   */
+  function dragTo(node, o) {
+    node.addEventListener("pointerdown", function (down) {
+      if (down.button || dragging || (down.target.closest && down.target.closest(".tickbox,.ebtn,.plus"))) return;
+      const touch = down.pointerType !== "mouse";
+      let ghost = null, zone = null, ready = !touch;
+      const lift = function (e) {
+        dragging = { any: true };
+        node.dragged = true;
+        ghost = h("div", { class: "ghost card" }, o.label);
+        document.body.appendChild(ghost);
+        node.classList.add("lifted");
+        place(e);
+      };
+      const place = function (e) { ghost.style.left = e.clientX - ghost.offsetWidth / 2 + "px"; ghost.style.top = e.clientY - ghost.offsetHeight - 6 + "px"; };
+      const wait = touch ? setTimeout(function () { ready = true; if (navigator.vibrate) try { navigator.vibrate(10); } catch (n) { /* no buzz */ } lift(down); }, 260) : null;
+      const still = function (e) { if (ghost && e.cancelable) e.preventDefault(); };
+      const move = function (e) {
+        if (e.pointerId !== down.pointerId) return;
+        const far = Math.abs(e.clientX - down.clientX) + Math.abs(e.clientY - down.clientY);
+        if (!ready) { if (far > 10) end(e); return; }
+        if (!ghost) { if (far < 8) return; lift(e); }
+        place(e);
+        const under = document.elementFromPoint(e.clientX, e.clientY);
+        const next = under && under.closest ? under.closest(o.zones) : null;
+        if (next !== zone) { if (zone) zone.classList.remove("over"); zone = next; if (zone) zone.classList.add("over"); }
+      };
+      const end = function (e) {
+        clearTimeout(wait);
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", end);
+        window.removeEventListener("pointercancel", end);
+        document.removeEventListener("touchmove", still);
+        if (!ghost) return;
+        document.body.removeChild(ghost);
+        node.classList.remove("lifted");
+        if (zone) zone.classList.remove("over");
+        dragging = null;
+        setTimeout(function () { node.dragged = false; }, 60);
+        if (e.type === "pointerup" && zone) o.drop(zone); else draw();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", end);
+      window.addEventListener("pointercancel", end);
+      document.addEventListener("touchmove", still, { passive: false });
+    });
+    // A drag that ends on itself isn't a tap.
+    node.addEventListener("click", function (e) { if (node.dragged) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+    return node;
+  }
+
+  /* The widgets */
+  function wcard(title, right, body, cls) { return h("section", { class: "card wcard " + (cls || "") }, title ? h("div", { class: "row whead" }, typeof title === "string" ? h("h2", { class: "t grow" }, title) : title, right) : null, body); }
+  function more(label, go_) { return button("wmore", label || "Open", go_); }
+  function weatherWidget(size) {
+    const w = S.weather;
+    const t = today();
+    return wcard(null, null, [
+      h("div", { class: "row" }, w ? skyPicture(w.now.sky, size === 2 ? 3 : 4.4) : null, h("div", { class: "grow" }, h("p", { class: "t clock", id: "clock" }, clockTime(now())), h("p", {}, sayDate(t)), w ? h("p", { class: "q" }, weatherLine()) : null)),
+      !w ? h("p", { class: "q" }, S.state.household.place ? "Can't get the forecast just now." : "Pick your town on your phone, under More.") : null,
+      w && w.ahead.length && size !== 2 ? h("div", { class: "hours" }, w.ahead.map(function (x) { return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", {}, h("b", {}, x.temp + "°")), h("p", { class: "q" }, x.chance >= 30 ? x.chance + "%" : " ")); })) : null,
+      w && size !== 2 ? h("div", { class: "hours" }, w.days.slice(1, size === 6 ? 7 : 5).map(function (d) { return h("div", {}, h("p", { class: "q" }, DAYS[parse(d.date).getDay()]), skyPicture(d.sky, 1.9), h("p", {}, h("b", {}, d.max + "°"), h("span", { class: "q" }, " " + d.min + "°"))); })) : null]);
+  }
+  /** What to put out or do tonight for tomorrow, from the things due around the house. */
+  function dueSoon() { const t = today(); const late = now().getHours() >= 14; return (S.home ? S.home.todos : []).filter(function (x) { return x.kind === "house" && !x.done && x.due && (x.due <= t || (late && x.due === addDays(t, 1))); }); }
+  function packWidget() {
+    const w = S.weather;
+    const later = now().getHours() >= 14;
+    const p = w && (later ? w.packTomorrow : w.packToday);
+    const due = dueSoon();
+    const on = eventsOn(S.near, addDays(today(), later ? 1 : 0)).slice(0, 2);
+    return wcard(null, null, [
+      p ? [h("p", { class: "q" }, (later ? "Pack for tomorrow" : "Clothes for today") + ", " + p.min + "° to " + p.max + "°"), bigger(p.wear, 1.5), p.extra ? h("p", {}, "Plus " + p.extra + ".") : null, p.note ? h("p", { class: "q" }, p.note) : null] : h("p", { class: "q" }, "What to pack shows here once the weather's in."),
+      on.length ? h("div", { class: "tonight" }, on.map(function (e) { return h("p", { class: "pline" }, h("b", {}, later ? "Tomorrow " : "Today "), (e.startTime ? sayTime(e.startTime) + ", " : "") + e.title); })) : null,
+      due.length ? h("div", { class: "tonight" }, due.slice(0, 3).map(function (x) { return tickRow(x, { when: true }); })) : null]);
+  }
+  function weekWidget() {
+    const t = today();
+    const wide = atScreen();
+    if (!wide) return h("div", { class: "col" }, dayList(S.near, [t, addDays(t, 1)], { words: true }));
+    const days = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(t, i); });
+    return wcard("This week", more("Whole week", function () { go("week"); }), h("div", { class: "days" }, days.map(function (d, i) {
+      const day = parse(d);
+      const p = planned(d, "dinner");
+      const dinner = button("dinner" + (p ? "" : " none"), [h("span", { class: "small q" }, "Dinner"), h("span", {}, p ? mealName(p) : "+")], function () { if (p) dinnerSheet(d, "dinner"); else pickMeal(d, "dinner"); }, { "data-plan": d + "|dinner", "aria-label": "Dinner " + sayDay(d) + (p ? ", " + mealName(p) : "") });
+      if (p) dragTo(dinner, { label: mealName(p), zones: "[data-plan]", drop: function (z) { moveMeal(d, "dinner", z); } });
+      return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
+        h("div", { class: "kevents" }, eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), dueOn(d).map(function (x) { return button("dueline small", (x.kind === "house" ? "• " : "○ ") + x.title, function () { todoSheet(x); }); }), jobsLine(jobsOn(S.near, d))), dinner);
+    })));
+  }
+  function dueOn(d) { return (S.home ? S.home.todos : []).filter(function (x) { return !x.done && x.due === d; }); }
+  function planned(d, slot) { return (S.home ? S.home.plan : []).filter(function (p) { return p.date === d && p.slot === slot; })[0] || null; }
+  function mealOf(id) { return (S.home ? S.home.meals : []).filter(function (m) { return m.id === id; })[0] || null; }
+  function mealName(p) { const m = p.meal && mealOf(p.meal); return m ? m.name : p.words || ""; }
+  function mealPhoto(m, cls) { return m && m.picture ? h("img", { src: "/api/meals/" + m.id + "/picture?v=" + m.picture, alt: "", loading: "lazy", class: cls || "", draggable: "false" }) : null; }
+  function dinnerWidget(size) {
+    const tomorrow = now().getHours() >= 20;
+    const d = addDays(today(), tomorrow ? 1 : 0);
+    const p = planned(d, "dinner");
+    const m = p && p.meal ? mealOf(p.meal) : null;
+    const head = h("p", { class: "q grow" }, tomorrow ? "Dinner tomorrow" : "Dinner tonight");
+    if (!p) {
+      const ideas = S.home.meals.slice(0, size === 2 ? 2 : 3);
+      return wcard(head, null, [bigger("What's for dinner?", 1.5), h("div", { class: "chips" }, ideas.map(function (x) { return button("chip", x.name, doing(function () { return change("POST", "/api/plan", { date: d, slot: "dinner", meal: x.id }); })); }), button("chip tint", ideas.length ? "Something else" : "Pick a meal", function () { pickMeal(d, "dinner"); }))]);
+    }
+    const ahead = m && m.ahead.length ? "Can be made ahead: " + m.ahead[0] : "";
+    return h("section", { class: "card wcard dinnercard" + (m && m.picture ? " pic" : "") }, mealPhoto(m), h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
+      h("div", { class: "row" }, m ? button("btn2", "Recipe", function () { mealSheet(m); }) : null, button("btn2", "Too tired?", function () { tiredSheet(d); }))));
+  }
+  function minutesWords(n) { return n < 60 ? n + " minutes" : Math.floor(n / 60) + (n < 120 ? " hour" : " hours") + (n % 60 ? " " + n % 60 + " min" : ""); }
+  function daysWords(d) {
+    const n = between(today(), d);
+    return n < -1 ? "from " + DAYS[parse(d).getDay()] + " " + parse(d).getDate() : n === -1 ? "from yesterday" : n === 0 ? "today" : n === 1 ? "tomorrow" : n < 7 ? DAYS[parse(d).getDay()] : parse(d).getDate() + " " + MONTHS[parse(d).getMonth()].slice(0, 3);
+  }
+  function tickRow(x, o) {
+    const p = person(x.person);
+    const tick = button("tickbox" + (x.done ? " on" : ""), x.done ? "✓" : "", doing(function () { return tickTodo(x); }), { "aria-label": (x.done ? "Not done: " : "Done: ") + x.title, "aria-pressed": String(x.done) });
+    const line = h("div", { class: "trow row" + (x.done ? " done" : "") }, tick, button("grow tname", [x.title, x.due && o && o.when ? h("span", { class: "small q" }, " " + daysWords(x.due)) : null], function () { todoSheet(x); }), p ? h("span", { class: "c" + p.colour, title: p.name }, h("i", { class: "dot" })) : null);
+    if (!x.done && atScreen()) dragTo(line, { label: x.title, zones: "[data-drop]", drop: function (z) { change("PATCH", "/api/todos/" + x.id, { due: z.getAttribute("data-drop").split("|")[0] }).catch(function (e) { toast(e.message); }); } });
+    return line;
+  }
+  async function tickTodo(x) {
+    const r = await change("POST", "/api/todos/" + x.id + "/tick", { done: !x.done });
+    if (r.undo) toastUndo(x.title + " is back on " + daysWords(r.todo.due) + ".", function () { return change("PATCH", "/api/todos/" + x.id, r.undo); });
+  }
+  function toastUndo(words, undo) {
+    toast(words);
+    toastBox.appendChild(button("undo", "Undo", doing(async function () { toastBox.className = ""; await undo(); })));
+    toastBox.className = "on tap";
+  }
+  function openTodos(kind) { return S.home.todos.filter(function (x) { return x.kind === kind && !x.done; }); }
+  function todoWidget(size) {
+    const all = S.home.todos.filter(function (x) { return x.kind === "todo"; });
+    const list = all.slice(0, atScreen() ? (size === 6 ? 8 : 6) - H.trim : 5);
+    const left = openTodos("todo").length;
+    return wcard("To do", button("plus", "+", function () { todoSheet(null, { kind: "todo" }); }, { "aria-label": "Add a to-do" }), [
+      list.length ? list.map(function (x) { return tickRow(x, { when: true }); }) : h("p", { class: "q" }, "Nothing on the list. Enjoy it."),
+      left > list.length ? more((left - list.length) + " more", function () { H.tab = "todo"; go("lists"); }) : null], size === 6 ? "cols" : "");
+  }
+  function groceryWidget(size) {
+    const left = S.home.groceries.filter(function (g) { return !g.done; });
+    const n = atScreen() ? 5 - H.trim : 5;
+    return wcard("Groceries", button("plus", "+", function () { grocerySheet(); }, { "aria-label": "Add groceries" }), [
+      left.length ? h("div", {}, left.slice(0, n).map(groceryRow)) : h("p", { class: "q" }, "Nothing to get."),
+      left.length ? more(left.length > n ? "All " + left.length : "Open the list", function () { H.tab = "groceries"; go("lists"); }) : null]);
+  }
+  function groceryRow(g) {
+    return h("div", { class: "trow row" + (g.done ? " done" : "") }, button("tickbox" + (g.done ? " on" : ""), g.done ? "✓" : "", doing(function () { return change("PATCH", "/api/groceries/" + g.id, { done: !g.done }); }), { "aria-label": (g.done ? "Still to get: " : "Got: ") + g.name, "aria-pressed": String(g.done) }),
+      button("grow tname", [g.name, g.amount ? h("span", { class: "small q" }, " " + g.amount) : null], function () { oneGrocery(g); }));
+  }
+  function houseWidget(size) {
+    const list = openTodos("house").slice(0, size === 6 ? 6 : atScreen() ? 4 - Math.min(H.trim, 2) : 4);
+    return wcard("Around the house", button("plus", "+", function () { todoSheet(null, { kind: "house" }); }, { "aria-label": "Add something that's due" }), list.length ? h("div", { class: size === 6 ? "duegrid" : "" }, list.map(dueRow)) : [h("p", { class: "q" }, "Bins, bills, the car rego, gardening. Add one and it shows here before it's due.")]);
+  }
+  function dueRow(x) {
+    const n = between(today(), x.due);
+    return h("div", { class: "due row" }, button("row grow", [h("span", { class: "duebig" + (n <= 1 ? " now" : "") }, n <= 0 ? "Now" : String(n), n > 0 ? h("span", { class: "small" }, n === 1 ? "day" : "days") : null), h("span", { class: "grow" }, x.title, h("span", { class: "small q" }, h("br"), sayDay(x.due).replace(/^Today$/, "Due today")))], function () { todoSheet(x); }), button("tickbox", "", doing(function () { return tickTodo(x); }), { "aria-label": "Done: " + x.title }));
+  }
+  function habitWidget(size) {
+    const list = S.home.habits.slice(0, size === 6 ? 8 : 5 - H.trim);
+    return wcard("Today's habits", button("plus", "+", function () { habitSheet(null); }, { "aria-label": "Add a habit" }), [list.length ? list.map(habitRow) : h("p", { class: "q" }, "Something small to do most days. Blank days are fine."),
+      S.home.habits.length > list.length ? more("All of them", function () { H.tab = "habits"; go("lists"); }) : null], size === 6 ? "cols" : "");
+  }
+  function habitRow(x) {
+    const t = today();
+    const on = x.days.indexOf(t) >= 0;
+    const p = person(x.person);
+    return h("div", { class: "trow row " + (p ? "c" + p.colour : "") }, button("tickbox" + (on ? " on" : ""), on ? "✓" : "", doing(function () { return change("POST", "/api/habits/" + x.id + "/tick", { date: t, done: !on }); }), { "aria-label": x.name + (on ? ", done today" : ", not yet"), "aria-pressed": String(on) }), button("grow tname", x.name, function () { habitSheet(x); }),
+      h("span", { class: "hdots", "aria-hidden": "true" }, [6, 5, 4, 3, 2, 1, 0].map(function (n) { return h("i", { class: x.days.indexOf(addDays(t, -n)) >= 0 ? "on" : "" }); })));
+  }
+  function photoWidget() {
+    const first = currentPhoto();
+    if (!first) return h("section", { class: "card kphoto wcard" }, h("p", { class: "q" }, "Photos you pick for the frame show here."), coverButton("Photos"));
+    const box = h("section", { class: "card kphoto wcard", id: "hphoto" }, photoImage("/photos/" + first.id + ".jpg", first.focus));
+    box.appendChild(atScreen() ? coverButton("Show photos full screen") : null || h("span"));
+    return box;
+  }
+  function musicWidget() {
+    const g = (M.now || []).filter(function (x) { return x.playing; })[0] || (M.now || []).filter(function (x) { return x.title; })[0];
+    return h("section", { class: "card wcard col musicw" }, g && g.title ? [button("row grow", [cover(g.art, "mid"), h("div", { class: "grow" }, h("p", { class: "q small" }, g.playing ? "Playing" : "Paused"), h("p", { class: "one" }, h("b", {}, g.title)), h("p", { class: "q small one" }, [g.artist, roomNames(g)].filter(Boolean).join(" · ")))], function () { go("music"); }, { "aria-label": "Open music" }), h("div", { class: "row mid" }, playKeys(g))]
+      : [h("h2", { class: "t" }, "Music"), h("p", { class: "q" }, M.problem || "Nothing playing."), h("div", {}, button("btn2", "Play something", function () { go("music"); }))]);
+  }
+  function heatWidget() {
+    if (!T.now && Date.now() - T.at > 5000) loadHeat();
+    const now_ = T.now;
+    return wcard("Heat pumps", now_ && now_.outside !== null && now_.outside !== undefined ? h("span", { class: "q" }, now_.outside + "° outside") : null, !now_ ? h("p", { class: "q" }, T.problem || "Asking the hub…") : now_.pumps.length ? now_.pumps.map(function (p) {
+      const s = p.state;
+      return h("div", { class: "trow row" }, button("grow tname", [p.name, h("span", { class: "small q" }, h("br"), !s ? "Not ready yet" : (s.on ? (s.mode === "cool" ? "Cooling" : "Heating") + " to " + s.temp + "°" : "Off") + (p.auto.on ? ", following the weather" : ""))], function () { go("heat"); }), s ? button(s.on ? "btn" : "btn2", s.on ? "On" : "Off", sendHeat("/api/heat", { id: p.id, on: !s.on }), { "aria-label": p.name + (s.on ? ", turn off" : ", turn on") }) : null);
+    }) : h("p", { class: "q" }, now_.problem || "Add a heat pump to the hub in the Tapo app."));
+  }
+  function businessWidget() {
+    if (S.state.reports.picked && !S.reports && !S.reportsAt) { S.reportsAt = Date.now(); loadReports().then(function () { if (S.page === "home") draw(); }); }
+    const s = S.state.tohyee.linked ? S.state.tohyee.summary : null;
+    const items = [];
+    if (S.reports) S.reports.reports.forEach(function (r) { r.tiles.forEach(function (x) { if (x.kind === "numbers") items.push([x.items[0].value, x.title]); }); });
+    else if (s) items.push([s.ordersToSend, "Orders to send"]);
+    if (s && s.workshop) items.push([s.workshop.late, "Jobs running late"], [s.workshop.open, "Jobs open"]);
+    return wcard(shortName(businessName()), more("Open", function () { go("business"); }), h("div", { class: "nums" }, items.slice(0, 4).map(function (x) { return h("div", {}, bigger(String(x[0]), 1.9), h("p", { class: "small q" }, x[1])); })));
+  }
+  function aheadWidget() {
+    const t = today();
+    const list = S.near ? S.near.events.filter(function (e) { return e.date > addDays(t, 6); }).slice(0, 4) : [];
+    return wcard("Coming up", null, list.length ? list.map(function (e) { return button("trow", [h("b", {}, DAYS[parse(e.date).getDay()] + " " + parse(e.date).getDate() + "  "), e.title], function () { eventSheet(e); }); }) : h("p", { class: "q" }, "Nothing else in the next fortnight."));
+  }
+
+  /* Adding and changing */
+  function addSheet() {
+    const t = today();
+    sheet("Add", h("div", { class: "pair" }, [["To-do", function () { todoSheet(null, { kind: "todo" }); }], ["Groceries", grocerySheet], ["Calendar", function () { eventSheet(null, { date: S.page === "week" && S.start > t ? S.start : t }); }], ["Dinner", function () { pickMeal(planned(t, "dinner") ? addDays(t, 1) : t, "dinner"); }], ["Due around the house", function () { todoSheet(null, { kind: "house" }); }], ["Habit", function () { habitSheet(null); }]].map(function (x) { return button("card addtile", h("b", {}, x[0]), x[1]); })));
+  }
+  function whoChips(get, set) {
+    const box = h("div", { class: "chips", role: "group", "aria-label": "Who" });
+    const paintIt = function () {
+      clear(box);
+      put(box, [button("chip", "Anyone", function () { set(null); paintIt(); }, { "aria-pressed": String(!get()) }), S.state.people.filter(function (p) { return p.kind !== "pet"; }).map(function (p) { return button("chip c" + p.colour, [h("i", { class: "dot" }), p.name], function () { set(p.id); paintIt(); }, { "aria-pressed": String(get() === p.id) }); })]);
+    };
+    paintIt();
+    return box;
+  }
+  function todoSheet(x, d) {
+    const kind = x ? x.kind : d.kind;
+    const house = kind === "house";
+    let who = x ? x.person : null;
+    let due = x ? x.due : null;
+    const title = h("input", { type: "text", maxlength: 200, required: true, value: x ? x.title : "", autocomplete: "off", placeholder: house ? "Such as recycling bin, car rego" : "" });
+    const day = h("input", { type: "date", value: due || "", required: house });
+    const often = h("select", {}, [["", "Just once"], ["weekly", "Every week"], ["fortnightly", "Every fortnight"], ["monthly", "Every month"], ["yearly", "Every year"]].map(function (r) { return h("option", { value: r[0], selected: ((x && x.repeat) || "") === r[0] }, r[1]); }));
+    const quick = h("div", { class: "chips" });
+    const drawQuick = function () {
+      clear(quick);
+      const t = today();
+      const sat = addDays(t, (6 - parse(t).getDay() + 7) % 7 || 7);
+      put(quick, [["", "No day"], [t, "Today"], [addDays(t, 1), "Tomorrow"], [sat, "Saturday"]].map(function (q) { return button("chip", q[1], function () { day.value = q[0]; drawQuick(); }, { "aria-pressed": String(day.value === q[0]) }); }));
+    };
+    drawQuick();
+    day.addEventListener("change", drawQuick);
+    const opts = h("div", { class: "col" }, h("div", { class: "pair" }, field(house ? "Next due" : "Day", day), field("How often", often)));
+    sheet(x ? "Change it" : house ? "Due around the house" : "Add a to-do", h("form", { class: "col", onsubmit: doing(async function () {
+      const body = { kind: kind, title: title.value, person: who, due: day.value || null, repeat: often.value || null };
+      closeSheet();
+      if (x) await change("PATCH", "/api/todos/" + x.id, body); else await change("POST", "/api/todos", body);
+    }) }, field(house ? "What's due?" : "What needs doing?", title), house ? null : quick, whoChips(function () { return who; }, function (v) { who = v; }), opts, h("button", { type: "submit", class: "btn wide" }, x ? "Save" : "Add")),
+    x ? h("div", { class: "row" }, button("btn2 grow", house ? "Move to to-dos" : "Move to the house list", doing(async function () { if (!house && !day.value) throw new Error("Pick the day it's due first."); await change("PATCH", "/api/todos/" + x.id, { kind: house ? "todo" : "house", due: day.value || null }); closeSheet(); })), button("btn2 grow", "Remove", doing(async function () { await change("DELETE", "/api/todos/" + x.id); closeSheet(); }))) : null);
+    if (!x) title.focus();
+  }
+  function habitSheet(x) {
+    let who = x ? x.person : S.state.me ? null : null;
+    const name = h("input", { type: "text", maxlength: 60, required: true, value: x ? x.name : "", autocomplete: "off", placeholder: "Such as 10 minutes outside" });
+    const t = today();
+    sheet(x ? x.name : "A habit", x ? h("div", { class: "row hweek" }, [6, 5, 4, 3, 2, 1, 0].map(function (n) {
+      const d = addDays(t, -n);
+      const on = x.days.indexOf(d) >= 0;
+      return button("hday" + (on ? " on" : ""), [h("span", { class: "small" }, DAYS[parse(d).getDay()]), h("b", {}, on ? "✓" : "·")], doing(async function () { await change("POST", "/api/habits/" + x.id + "/tick", { date: d, done: !on }); habitSheet(S.home.habits.filter(function (y) { return y.id === x.id; })[0]); }), { "aria-pressed": String(on), "aria-label": sayDay(d) });
+    })) : null, h("form", { class: "col", onsubmit: doing(async function () {
+      closeSheet();
+      if (x) await change("PATCH", "/api/habits/" + x.id, { name: name.value, person: who }); else await change("POST", "/api/habits", { name: name.value, person: who });
+    }) }, field("What is it?", name), whoChips(function () { return who; }, function (v) { who = v; }), h("button", { type: "submit", class: "btn wide" }, x ? "Save" : "Add")), x ? button("btn2 wide", "Retire it", confirming("Tap again to retire it", async function () { await change("DELETE", "/api/habits/" + x.id); closeSheet(); })) : h("p", { class: "small q" }, "Blank days are fine. Nothing counts what you missed."));
+    if (!x) name.focus();
+  }
+  function grocerySheet() {
+    const box = h("textarea", { maxlength: 4000, placeholder: "Milk\n500g mince\nBananas" });
+    sheet("Groceries", h("form", { class: "col", onsubmit: doing(async function () { const r = await change("POST", "/api/groceries", { items: box.value }); closeSheet(); toast(r.added ? plural(r.added, "thing") + " added." : "Already on the list."); }) }, field("One on each line, or with commas", box), h("button", { type: "submit", class: "btn wide" }, "Add")));
+    box.focus();
+  }
+  function oneGrocery(g) {
+    const name = h("input", { type: "text", maxlength: 120, required: true, value: g.name, autocomplete: "off" });
+    const amount = h("input", { type: "text", maxlength: 60, value: g.amount || "", autocomplete: "off" });
+    sheet("Change it", h("form", { class: "col", onsubmit: doing(async function () { await change("PATCH", "/api/groceries/" + g.id, { name: name.value, amount: amount.value }); closeSheet(); }) }, field("What", name), field("How much", amount), h("button", { type: "submit", class: "btn wide" }, "Save")), g.forMeal ? h("p", { class: "small q" }, "For " + g.forMeal) : null, button("btn2 wide", "Take it off", doing(async function () { await change("DELETE", "/api/groceries/" + g.id); closeSheet(); })));
+  }
+
+  /* ---- Lists ---- */
+  function drawLists() { const old = document.getElementById("lists"); if (old && old.parentNode) {
+      const was = [].map.call(old.querySelectorAll(".lscroll"), function (n) { return n.scrollTop; });
+      const next = listsBody();
+      old.parentNode.replaceChild(next, old);
+      [].forEach.call(next.querySelectorAll(".lscroll"), function (n, i) { n.scrollTop = was[i] || 0; });
+    } }
+  const LISTS = [["todo", "To do"], ["groceries", "Groceries"], ["house", "Around the house"], ["habits", "Habits"]];
+  function listsPage() {
+    if (atScreen()) return kpage("Lists", listsBody(), null);
+    const tabs = h("div", { class: "chips slide" }, LISTS.map(function (t) { return button("chip", t[1], function () { H.tab = t[0]; draw(); }, { "aria-pressed": String(H.tab === t[0]) }); }));
+    return ppage("Lists", null, tabs, quickAdd(H.tab), listsBody());
+  }
+  /** Type, press enter, type the next. The box stays put while the list below changes. */
+  function quickAdd(kind) {
+    if (kind === "house" || kind === "habits") return button("btn2 wide", "+ Add", function () { if (kind === "house") todoSheet(null, { kind: "house" }); else habitSheet(null); });
+    const box = h("input", { type: "text", maxlength: 200, autocomplete: "off", enterkeyhint: "done", placeholder: kind === "groceries" ? "Add to groceries" : "Add a to-do", "aria-label": kind === "groceries" ? "Add to groceries" : "Add a to-do" });
+    return h("form", { class: "f row quick", onsubmit: function (e) {
+      e.preventDefault();
+      const words = box.value.trim();
+      if (!words) return;
+      box.value = "";
+      (kind === "groceries" ? change("POST", "/api/groceries", { items: words }) : change("POST", "/api/todos", { kind: "todo", title: words })).catch(function (x) { box.value = words; toast(x.message); });
+    } }, h("div", { class: "grow" }, box), h("button", { type: "submit", class: "btn" }, "Add"));
+  }
+  function listsBody() {
+    const one = { todo: todoList, groceries: groceryList, house: houseList, habits: habitList };
+    if (!S.home) return h("div", { id: "lists" }, "Loading…");
+    if (!atScreen()) return h("div", { id: "lists", class: "col" }, one[H.tab]());
+    return h("div", { id: "lists", class: "lgrid" }, LISTS.map(function (t) { return h("section", { class: "card wcard" }, h("div", { class: "row whead" }, h("h2", { class: "t grow" }, t[1]), button("plus", "+", function () { if (t[0] === "groceries") grocerySheet(); else if (t[0] === "habits") habitSheet(null); else todoSheet(null, { kind: t[0] }); }, { "aria-label": "Add to " + t[1] })), h("div", { class: "lscroll" }, one[t[0]]())); }));
+  }
+  function boxed(list) { return atScreen() ? h("div", {}, list) : h("section", { class: "card" }, list); }
+  function todoList() {
+    const all = S.home.todos.filter(function (x) { return x.kind === "todo"; });
+    const t = today();
+    const soon = all.filter(function (x) { return x.due && x.due <= addDays(t, 7); });
+    const rest = all.filter(function (x) { return soon.indexOf(x) < 0; });
+    if (!all.length) return h("p", { class: "q" }, "Nothing on the list. Enjoy it.");
+    return [soon.length ? [h("h3", { class: "small q lhead" }, "This week"), boxed(soon.map(function (x) { return tickRow(x, { when: true }); }))] : null, rest.length ? [h("h3", { class: "small q lhead" }, soon.length ? "Whenever" : "To do"), boxed(rest.map(function (x) { return tickRow(x, { when: true }); }))] : null];
+  }
+  function groceryList() {
+    const left = S.home.groceries.filter(function (g) { return !g.done; });
+    const got = S.home.groceries.filter(function (g) { return g.done; });
+    const aisles = [];
+    left.forEach(function (g) { if (!aisles.length || aisles[aisles.length - 1].name !== g.aisle) aisles.push({ name: g.aisle, items: [] }); aisles[aisles.length - 1].items.push(g); });
+    return [left.length ? null : h("p", { class: "q" }, "Nothing to get."), left.length ? boxed(aisles.map(function (a) { return [h("h3", { class: "small q lhead" }, a.name), a.items.map(groceryRow)]; })) : null,
+      got.length ? [h("h3", { class: "small q lhead" }, "Got"), boxed(got.map(groceryRow)), button("btn2", "Clear what's got", doing(function () { return change("POST", "/api/groceries/clear", {}); }))] : null];
+  }
+  function houseList() { const l = openTodos("house"); return l.length ? boxed(l.map(dueRow)) : h("p", { class: "q" }, "Bins, bills, the car rego, gardening. Each one shows here, soonest first."); }
+  function habitList() { return S.home.habits.length ? boxed(S.home.habits.map(habitRow)) : h("p", { class: "q" }, "Something small to do most days. Blank days are fine."); }
+
+  /* ---- Meals ---- */
+  const SLOTS = [["dinner", "Dinner"], ["lunch", "Lunch"], ["snack", "Snacks"], ["breakfast", "Breakfast"]];
+  function weekStart() { if (!H.week || H.week < addDays(today(), -7)) { const t = today(); const d = parse(t).getDay(); H.week = d === 0 || d === 6 ? t : addDays(t, -((d + 6) % 7)); if (H.week < t) H.week = t; } return H.week; }
+  function moveMeal(from, slot, zone) { const z = zone.getAttribute("data-plan").split("|"); change("POST", "/api/plan/move", { from: from, fromSlot: slot, to: z[0], toSlot: z[1] }).catch(function (e) { toast(e.message); }); }
+  function mealsPage() {
+    if (!S.home) return atScreen() ? kpage("Meals", h("p", { class: "q" }, "Loading…"), null) : ppage("Meals", null, h("p", { class: "q" }, "Loading…"));
+    const start = weekStart();
+    const days = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(start, i); });
+    const slots = H.slots ? SLOTS : SLOTS.slice(0, 1);
+    const turnWeek = function (n) { return function () { H.week = n ? addDays(start, n) : ""; draw(); }; };
+    const toShop = days.map(function (d) { return SLOTS.map(function (s) { return planned(d, s[0]); }); }).reduce(function (a, b) { return a.concat(b); }, []).filter(function (p) { const m = p && p.meal && !p.shopped && mealOf(p.meal); return m && m.ingredients.length; }).length;
+    const bar = h("div", { class: "row mealbar" }, h("p", { class: "grow q" }, start === today() ? "The next 7 days" : "From " + sayDate(start)), start === today() ? null : button("btn2", "Today", turnWeek(0)), button("btn2", "‹", turnWeek(-7), { "aria-label": "Earlier" }), button("btn2", "›", turnWeek(7), { "aria-label": "Later" }));
+    const week = h("section", { class: "card mweek" + (H.slots ? " more" : "") }, days.map(function (d) {
+      const day = parse(d);
+      return h("div", { class: "mday" + (d === today() ? " on" : "") }, h("p", { class: "t mdate" }, h("b", {}, DAYS[day.getDay()]), h("br"), h("span", { class: "q small" }, day.getDate() + " " + MONTHS[day.getMonth()].slice(0, 3))), h("div", { class: "mslots" }, slots.map(function (s) {
+        const p = planned(d, s[0]);
+        const m = p && p.meal ? mealOf(p.meal) : null;
+        const cell = button("mcell" + (p ? "" : " none"), p ? [mealPhoto(m), h("span", { class: "grow" }, H.slots ? h("span", { class: "small q" }, s[1], h("br")) : null, mealName(p)), m && m.minutes && !H.slots ? h("span", { class: "small q" }, m.minutes + " min") : null] : [h("span", { class: "q" }, H.slots ? "+ " + s[1] : "+ Pick dinner")], function () { if (p) dinnerSheet(d, s[0]); else pickMeal(d, s[0]); }, { "data-plan": d + "|" + s[0], "aria-label": s[1] + " " + sayDay(d) + (p ? ", " + mealName(p) : "") });
+        return p ? dragTo(cell, { label: mealName(p), zones: "[data-plan]", drop: function (z) { moveMeal(d, s[0], z); } }) : cell;
+      })));
+    }));
+    const tray = h("div", { class: "mtray" }, S.home.meals.map(function (m) {
+      const c = button("mcard", [h("span", { class: "mpic" }, mealPhoto(m) || h("span", { class: "t" }, m.name.slice(0, 1).toUpperCase()), m.loved ? h("i", { class: "heart" }, "♥") : null), h("b", { class: "two" }, m.name)], function () { mealSheet(m); });
+      return dragTo(c, { label: m.name, zones: "[data-plan]", drop: function (z) { const p = z.getAttribute("data-plan").split("|"); change("POST", "/api/plan", { date: p[0], slot: p[1], meal: m.id }).catch(function (e) { toast(e.message); }); } });
+    }));
+    const body = [bar, week,
+      h("div", { class: "chips" }, toShop ? button("chip tint", "Put this week on the groceries", doing(async function () { const r = await change("POST", "/api/plan/shop", { from: days[0], to: days[6] }); toast(r.added ? plural(r.added, "thing") + " added from " + plural(r.meals, "meal") + "." : "They were all on the list already."); })) : null, button("chip tint", "Make ahead", function () { aheadSheet(days); }), button("chip tint", H.slots ? "Just dinners" : "Lunch and snacks too", function () { H.slots = !H.slots; draw(); })),
+      h("div", { class: "row" }, h("h2", { class: "t grow" }, "Our meals"), button("btn2", "+ New meal", function () { newMeal(); })),
+      S.home.meals.length ? [h("p", { class: "small q" }, "Hold one and drag it onto a day. Tap to see it."), tray] : h("p", { class: "q" }, "Add the ones you make most, or paste a recipe link. Then drag them onto days.")];
+    return atScreen() ? kpage("Meals", h("div", { class: "mealpage col" }, body), null) : ppage("Meals", null, body);
+  }
+  /** Something for one meal on one day: a favourite, or just some words. */
+  function pickMeal(d, slot) {
+    const words = h("input", { type: "text", maxlength: 80, autocomplete: "off", placeholder: "Search, or type anything" });
+    const list = h("div", { class: "mtray wrap" });
+    const set = function (body) { return doing(async function () { await change("POST", "/api/plan", Object.assign({ date: d, slot: slot }, body)); closeSheet(); }); };
+    const paintIt = function () {
+      const w = words.value.trim().toLowerCase();
+      clear(list);
+      put(list, S.home.meals.filter(function (m) { return !w || m.name.toLowerCase().indexOf(w) >= 0; }).slice(0, 24).map(function (m) { return button("mcard", [h("span", { class: "mpic" }, mealPhoto(m) || h("span", { class: "t" }, m.name.slice(0, 1).toUpperCase()), m.loved ? h("i", { class: "heart" }, "♥") : null), h("b", { class: "two" }, m.name)], set({ meal: m.id })); }));
+    };
+    words.addEventListener("input", paintIt);
+    sheet(SLOTS.filter(function (s) { return s[0] === slot; })[0][1] + ", " + sayDay(d).toLowerCase().replace(/^./, function (c) { return c.toUpperCase(); }), h("form", { class: "row f", onsubmit: function (e) { if (!words.value.trim()) return e.preventDefault(); return set({ words: words.value.trim() })(e); } }, h("div", { class: "grow" }, words), h("button", { type: "submit", class: "btn2" }, "Use that")),
+      h("div", { class: "chips" }, ["Leftovers", "Takeaways", "Eating out", "Freezer"].map(function (x) { return button("chip", x, set({ words: x })); })), list, button("btn2 wide", "+ New meal", function () { newMeal(function (id) { change("POST", "/api/plan", { date: d, slot: slot, meal: id }); }); }));
+    paintIt();
+  }
+  function dinnerSheet(d, slot) {
+    const p = planned(d, slot);
+    const m = p && p.meal ? mealOf(p.meal) : null;
+    if (m) return mealSheet(m, { date: d, slot: slot });
+    sheet(p ? mealName(p) : "Dinner", h("p", { class: "q" }, sayDay(d)), button("btn wide", "Swap it", function () { pickMeal(d, slot); }), button("btn2 wide", "Take it off", doing(async function () { await change("POST", "/api/plan", { date: d, slot: slot }); closeSheet(); })));
+  }
+  function tiredSheet(d) {
+    const quick = S.home.meals.filter(function (m) { return m.minutes && m.minutes <= 25; }).slice(0, 6);
+    const p = planned(d, "dinner");
+    const set = function (body, words) { return doing(async function () {
+      // What was planned moves to the next free night, so nothing's lost.
+      let to = null;
+      if (p && p.meal) for (let i = 1; i < 10 && !to; i += 1) if (!planned(addDays(d, i), "dinner")) to = addDays(d, i);
+      if (to) await api("POST", "/api/plan/move", { from: d, fromSlot: "dinner", to: to });
+      await change("POST", "/api/plan", Object.assign({ date: d, slot: "dinner" }, body));
+      closeSheet();
+      toast(words + (to ? " " + mealName(p) + " moves to " + daysWords(to) + "." : ""));
+    }); };
+    sheet("Too tired? That's fine", h("p", {}, "Pick something easy. What was planned moves to the next free night."), h("div", { class: "chips" }, ["Leftovers", "Toast and eggs", "Freezer", "Takeaways"].map(function (x) { return button("chip", x, set({ words: x }, x + " it is.")); })), quick.length ? h("h2", { class: "t" }, "Quick ones") : null, quick.length ? h("div", { class: "chips" }, quick.map(function (m) { return button("chip", m.name + ", " + m.minutes + " min", set({ meal: m.id }, m.name + " it is.")); })) : null);
+  }
+  function mealSheet(m, on) {
+    const t = today();
+    const love = button("btn2", m.loved ? "♥ Favourite" : "♡ Favourite", doing(async function () { await change("PATCH", "/api/meals/" + m.id, { loved: !m.loved }); mealSheet(mealOf(m.id), on); }), { "aria-pressed": String(m.loved) });
+    sheet(m.name, m.picture ? h("div", { class: "mhero" }, mealPhoto(m)) : null, h("div", { class: "row" }, love, m.minutes ? h("p", { class: "q" }, minutesWords(m.minutes)) : null, h("span", { class: "grow" }), m.link && !atScreen() ? h("a", { class: "btn2", href: m.link, target: "_blank", rel: "noopener noreferrer" }, "Open link") : null),
+      on ? h("div", { class: "row" }, button("btn2 grow", "Swap " + daysWords(on.date), function () { pickMeal(on.date, on.slot); }), button("btn2 grow", "Take it off", doing(async function () { await change("POST", "/api/plan", { date: on.date, slot: on.slot }); closeSheet(); }))) : null,
+      m.ahead.length ? h("section", { class: "card" }, h("p", {}, h("b", {}, "Do this ahead")), m.ahead.map(function (x) { return h("p", { class: "mline" }, x); })) : null,
+      m.ingredients.length ? h("section", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, "Ingredients"), button("btn2 mini", "Add to groceries", doing(async function () { const r = await change("POST", "/api/groceries", { items: m.ingredients, forMeal: m.name }); toast(r.added ? plural(r.added, "thing") + " added." : "Already on the list."); }))), m.ingredients.map(function (x) { return h("p", { class: "mline" }, x); })) : null,
+      m.steps.length ? h("section", { class: "card" }, h("p", {}, h("b", {}, "Steps")), m.steps.map(function (x, i) { return h("p", { class: "mline" }, h("b", {}, i + 1 + ". "), x); })) : null,
+      on ? null : [h("p", {}, h("b", {}, "Put it on a day")), h("div", { class: "chips" }, [0, 1, 2, 3, 4, 5, 6].map(function (i) { const d = addDays(t, i); const p = planned(d, "dinner"); return button("chip" + (p ? " taken" : ""), i === 0 ? "Today" : DAYS[parse(d).getDay()], doing(async function () { await change("POST", "/api/plan", { date: d, slot: "dinner", meal: m.id }); closeSheet(); toast(m.name + ", " + daysWords(d) + "."); }), { "aria-label": sayDay(d) + (p ? ", swaps " + mealName(p) : "") }); }))],
+      button("btn2 wide", "Change the recipe", function () { mealForm(m); }));
+  }
+  function newMeal(then) {
+    const link = h("input", { type: "url", maxlength: 1000, autocomplete: "off", placeholder: "https://" });
+    if (atScreen()) return mealForm(null, then);
+    return void sheet("New meal", h("form", { class: "col", onsubmit: doing(async function () {
+      const r = await change("POST", "/api/meals/link", { link: link.value });
+      if (then) then(r.id);
+      const m = mealOf(r.id);
+      if (r.full && !then) mealSheet(m); else if (r.full) closeSheet(); else { mealForm(m); toast("Saved the link. That page doesn't share its recipe, so add what you need."); }
+    }) }, field("Paste a recipe link", link), h("button", { type: "submit", class: "btn wide" }, "Get the recipe")), h("p", { class: "small q" }, "Works with most recipe websites. Instagram and Facebook posts keep the link, and you type the rest."), button("btn2 wide", "Type it in", function () { mealForm(null, then); }));
+  }
+  function mealForm(m, then) {
+    const was = m || { name: "", ingredients: [], steps: [], ahead: [], minutes: null, link: "" };
+    const area = function (list, rows) { const a = h("textarea", { maxlength: 12000 }); a.value = list.join("\n"); a.rows = rows; return a; };
+    const name = h("input", { type: "text", maxlength: 120, required: true, value: was.name, autocomplete: "off" });
+    const minutes = h("input", { type: "number", min: 1, max: 4999, inputmode: "numeric", value: was.minutes || "" });
+    const ingredients = area(was.ingredients, 5), ahead = area(was.ahead, 2), steps = area(was.steps, 4);
+    const link = h("input", { type: "url", maxlength: 1000, value: was.link || "", autocomplete: "off" });
+    const photo = h("input", { type: "file", accept: "image/*", hidden: true });
+    const pic = button("btn2 wide", was.picture ? "Change the photo" : "Add a photo", function () { photo.click(); });
+    photo.addEventListener("change", function () { if (photo.files.length) pic.textContent = "Photo picked ✓"; });
+    sheet(m ? "Change " + m.name : "New meal", h("form", { class: "col", onsubmit: doing(async function () {
+      const body = { name: name.value, minutes: +minutes.value || null, ingredients: ingredients.value, ahead: ahead.value, steps: steps.value, link: link.value || null };
+      const id = m ? m.id : (await api("POST", "/api/meals", body)).id;
+      if (m) await api("PATCH", "/api/meals/" + id, body);
+      if (photo.files.length) {
+        const blob = await shrink(photo.files[0]).catch(function () { return photo.files[0]; });
+        const r = await fetch("/api/meals/" + id + "/picture", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: blob });
+        if (!r.ok) toast((await r.json().catch(function () { return {}; })).error || "The photo didn't go.");
+      }
+      closeSheet();
+      await loadHome();
+      drawHome();
+      if (then) then(id);
+    }) }, field("What is it?", name), atScreen() ? null : pic, photo, field("Ingredients, one on each line", ingredients), field("What can be done ahead, for Monday prep", ahead), field("Minutes to make", minutes), field("Steps", steps), field("Link", link), h("button", { type: "submit", class: "btn wide" }, "Save")),
+    m ? button("btn2 wide", "Remove this meal", confirming("Tap again to remove it", async function () { await change("DELETE", "/api/meals/" + m.id); closeSheet(); })) : null);
+    if (!m) name.focus();
+  }
+  /** Everything this week's meals say can be made ahead, in one list to work through. Ticks stay on this screen. */
+  function aheadSheet(days) {
+    const key = "booboo-ahead-" + days[0];
+    let done = [];
+    try { done = JSON.parse(localStorage.getItem(key) || "[]"); } catch (e) { done = []; }
+    const meals = [];
+    days.forEach(function (d) { SLOTS.forEach(function (s) { const p = planned(d, s[0]); const m = p && p.meal ? mealOf(p.meal) : null; if (m && m.ahead.length && !meals.some(function (x) { return x.m === m; })) meals.push({ m: m, d: d }); }); });
+    const box = h("div", { class: "col" });
+    const paintIt = function () {
+      clear(box);
+      put(box, meals.length ? meals.map(function (x) { return h("section", { class: "card" }, h("p", {}, h("b", {}, x.m.name), h("span", { class: "small q" }, " " + daysWords(x.d))), x.m.ahead.map(function (line) {
+        const k = x.m.id + line;
+        const on = done.indexOf(k) >= 0;
+        return h("div", { class: "trow row" + (on ? " done" : "") }, button("tickbox" + (on ? " on" : ""), on ? "✓" : "", function () { done = on ? done.filter(function (y) { return y !== k; }) : done.concat(k); try { localStorage.setItem(key, JSON.stringify(done)); } catch (e) { /* just for now */ } paintIt(); }, { "aria-label": line, "aria-pressed": String(on) }), h("span", { class: "grow tname" }, line));
+      })); }) : h("p", {}, "Nothing to make ahead yet. In a meal, under Change the recipe, add what can be done ahead and it shows here for the week."));
+    };
+    paintIt();
+    sheet("Make ahead", h("p", { class: "q" }, "One at a time. Whatever gets done is a win."), box);
+  }
+
+  /** The kitchen screen's page for everything that isn't used every day. */
+  function kitchenMore() {
+    const tile = function (name, about, act) { return button("card addtile", [h("b", {}, name), h("span", { class: "small q" }, about)], act); };
+    return kpage("More", h("div", { class: "lgrid tiles3" }, musicOn() ? tile("Music", "Play it on the Sonos", function () { go("music"); }) : null, S.state.heat.linked ? tile("Heat pumps", "On, off, and the weather", function () { go("heat"); }) : null, hasBusiness() ? tile(shortName(businessName()), "Reports and jobs", function () { go("business"); }) : null,
+      tile("Server", S.state.stopped && S.state.stopped.length ? S.state.stopped.join(" and ") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }), tile("Colours", "Pick how it looks", themeSheet), tile("Change Home", "Add, move and take off", function () { H.edit = true; go("home"); }),
+      tile("When nobody's here", S.home && S.home.rest === "photos" ? "Shows photos full screen" : "Stays on Home", restSheet)), null);
+  }
+  function restSheet() {
+    const set = function (v) { return doing(async function () { await change("PUT", "/api/home/rest", { rest: v }); closeSheet(); draw(); }); };
+    sheet("When nobody's using it", h("p", {}, "After three minutes the kitchen screen:"), button(S.home.rest === "home" ? "btn wide" : "btn2 wide", "Goes back to Home", set("home")), button(S.home.rest === "photos" ? "btn wide" : "btn2 wide", "Shows photos full screen", set("photos")));
+  }
+
   /* ---- The kitchen screen ---- */
   function knav() {
-    const items = [["photo", "Photos"], ["home", "Home"], ["week", "Week"]];
-    if (musicOn()) items.push(["music", "Music"]);
-    if (hasBusiness()) items.push(["business", shortName(businessName())]);
-    if (S.state.heat.linked) items.push(["heat", "Heat"]);
-    items.push(["server", S.state.stopped && S.state.stopped.length ? [h("i", { class: "light down" }), " Server"] : "Server"]);
-    return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
+    const alert = S.state.stopped && S.state.stopped.length;
+    const items = [["home", "Home"], ["week", "Week"], ["meals", "Meals"], ["lists", "Lists"], ["photo", "Photos"], ["more", alert ? [h("i", { class: "light down" }), " More"] : "More"]];
+    const inMore = ["music", "heat", "business", "server"].indexOf(S.page) >= 0;
+    return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (inMore && x[0] === "more") ? "page" : null }); }));
   }
   function kpage(title, body, actions, strip) {
     const wide = window.innerWidth > window.innerHeight;
     return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") }, h("div", { class: "kin" },
-      h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, button("btn2", "Colours", themeSheet), button("btn", "+ Add", function () { eventSheet(null, { date: S.page === "week" && S.start > today() ? S.start : today() }); })),
+      h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, S.page === "home" ? editButton() : null, button("btn", "+ Add", addSheet)),
       tohyeeWarning(), body, strip, knav()));
   }
   /** On the home page only when there's a new version. It only ever installs the latest release. */
@@ -1002,23 +1547,10 @@
           e ? h("div", { class: "card" + (pack ? " full" : "") }, h("p", { class: "q" }, "Next: " + sayDay(e.date) + (e.startTime ? ", " + sayTime(e.startTime) : "")), bigger(e.title, 1.4)) : null,
           first ? null : h("div", { class: "card full" }, bigger("Your photos will show here", 1.4), h("p", {}, "Add some from your phone, under Photos. Tap anywhere to open the calendar."))));
     },
-    home: function () {
-      const w = S.weather;
-      const t = today();
-      const first = currentPhoto();
-      return kpage(greeting(), h("div", { class: "kgrid" },
-        h("section", { class: "card col" }, h("div", { class: "row" }, w ? skyPicture(w.now.sky, 4.6) : null, h("div", { class: "grow" }, h("p", { class: "t big", id: "clock" }, clockTime(now())), h("p", {}, sayDate(t)), w ? h("p", { class: "q" }, weatherLine()) : null)),
-          w && w.ahead.length ? h("div", { class: "hours" }, w.ahead.map(function (x) { return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", {}, x.temp + "°"), x.chance >= 30 ? h("p", { class: "q" }, x.chance + "% rain") : null); })) : null),
-        packCard() || h("section", { class: "card col" }, h("p", { class: "q" }, "Weather"), h("p", {}, S.state.household.place ? "Can't get the forecast just now. It will keep trying." : "Pick your town on your phone, under More, to see the weather and what to pack.")),
-        h("section", { class: "card strip" }, h("div", { class: "row" }, h("h2", { class: "t grow" }, "The next 7 days"), h("p", { class: "small q" }, "Drag to move, tap to change")),
-          h("div", { class: "days" }, [0, 1, 2, 3, 4, 5, 6].map(function (i) {
-            const d = addDays(t, i);
-            const day = parse(d);
-            return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
-              eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), jobsLine(jobsOn(S.near, d)));
-          }))),
-        h("section", { class: "card kphoto" }, first ? photoImage("/photos/" + first.id + ".jpg", first.focus) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, [updateStrip(), musicStrip()]);
-    },
+    home: function () { return kpage(greeting(), homeBody(), null, [updateStrip()]); },
+    meals: mealsPage,
+    lists: listsPage,
+    more: kitchenMore,
     week: function () {
       const people = S.state.people;
       const set = S.week;
@@ -1051,11 +1583,6 @@
     return b;
   }
   function photoImage(src, focus) { const i = h("img", { src: src, alt: "" }); if (focus && focus.fill) i.style.objectPosition = focus.x + "% " + focus.y + "%"; return i; }
-  function comingCard() {
-    const t = today();
-    const later = S.near ? S.near.events.filter(function (e) { return e.date > addDays(t, 6); }).slice(0, 3) : [];
-    return h("section", { class: "card col" }, h("p", { class: "q" }, "After that"), later.length ? later.map(function (e) { return h("p", {}, h("b", {}, DAYS[parse(e.date).getDay()] + " " + parse(e.date).getDate() + " "), e.title); }) : h("p", {}, "Nothing else in the next fortnight."));
-  }
   function hasBusiness() { return Boolean(S.state.reports.picked || (S.state.tohyee.linked && S.state.tohyee.summary)); }
   function businessName() { return S.state.tohyee.organisation || S.state.reports.organisation || "Business"; }
   function count(value, label) { return h("section", { class: "card" }, bigger(String(value), 2.6), h("p", {}, label)); }
@@ -1145,7 +1672,7 @@
 
   /* ---- Phones ---- */
   function ptabs() {
-    return h("nav", { class: "tabs" }, [["today", "Today"], ["week", "Week"], ["photos", "Photos"]].concat(musicOn() ? [["music", "Music"]] : [], [["more", "More"]]).map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
+    return h("nav", { class: "tabs" }, [["home", "Home"], ["week", "Week"], ["meals", "Meals"], ["lists", "Lists"], ["photos", "Photos"], ["more", "More"]].map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
   function ppage(title, action) {
     const main = h("main", { class: "phone col" }, h("div", { class: "row" }, h("h1", { class: "t grow" }, title), action), tohyeeWarning());
@@ -1162,13 +1689,12 @@
     }));
   }
   const phone = {
-    today: function () {
-      const t = today();
-      const w = S.weather;
-      return ppage(S.state.me.name ? greeting() + ", " + S.state.me.name : greeting(), null, nextStep(),
-        h("section", { class: "card row" }, w ? skyPicture(w.now.sky, 3.6) : null, h("div", { class: "grow" }, bigger(sayDate(t), 1.35), w ? h("p", { class: "q" }, weatherLine() + ". " + w.days[0].min + "° to " + w.days[0].max + "° in " + w.place) : null)),
-        packCard(), musicStrip(), dayList(S.near, [t, addDays(t, 1)], { words: true }), button("btn wide", "+ Add to the calendar", function () { eventSheet(null, { date: t }); }));
+    home: function () {
+      if (!S.home) return ppage(greeting(), null, h("p", { class: "q" }, "Loading…"));
+      return ppage(greeting(), [editButton(), button("btn", "+", addSheet, { "aria-label": "Add" })], H.edit ? null : nextStep(), homeBody());
     },
+    meals: mealsPage,
+    lists: listsPage,
     week: function () {
       return ppage("Week", null, h("div", { class: "row" }, h("p", { class: "grow" }, weekWord(S.start)), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })),
         dayList(S.week, [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(S.start, i); })));
@@ -1192,6 +1718,7 @@
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet),
           item("Tapo hub", s.heat.linked ? "Linked, for the heat pumps" : "Turn heat pumps on and off", hubSheet)) : null,
         s.heat.linked ? h("section", { class: "card" }, item("Heat pumps", "On, off, and following the weather", function () { go("heat"); })) : null,
+        musicOn() ? h("section", { class: "card" }, item("Music", "Play it on your speakers", function () { go("music"); })) : null,
         hasBusiness() ? h("section", { class: "card" }, item(shortName(businessName()), s.reports.picked ? "Reports, orders and jobs" : "Orders and jobs", function () { go("business"); })) : null,
         h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("Server", s.stopped && s.stopped.length ? s.stopped.join(" and ") + (s.stopped.length > 1 ? " have" : " has") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }) : null, admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),
@@ -1922,7 +2449,7 @@
       S.state.me.role === "admin" ? h("section", { class: "card" }, h("p", {}, h("b", {}, "Want to keep all your photos here?")), h("p", { class: "q" }, "On the server, open BooBooHome's window, then Photos, and choose a place.")) : null);
   }
   function photoSheet(p) {
-    sheet("On the frame", h("img", { src: "/photos/" + p.id + ".jpg", alt: "", class: "big" }), button("btn2 wide", "Take it out", confirming("Tap again to take it out", async function () { await api("DELETE", "/api/photos/" + p.id); closeSheet(); await loadPhotos(); draw(); })));
+    sheet("On the frame", h("img", { src: "/photos/" + p.id + ".jpg", alt: "", class: "bigpic" }), button("btn2 wide", "Take it out", confirming("Tap again to take it out", async function () { await api("DELETE", "/api/photos/" + p.id); closeSheet(); await loadPhotos(); draw(); })));
   }
   function fileSize(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : n >= 1e6 ? Math.round(n / 1e6) + " MB" : Math.ceil(n / 1e3) + " KB"; }
   /** A small picture of a file on this phone. One at a time, so a big pick doesn't fill its memory. */
@@ -2412,21 +2939,26 @@
       load();
     }
     day = today();
-    if (atScreen() && S.state.screen && S.page !== "photo" && !dragging) {
+    if (atScreen() && S.state.screen && S.page !== (S.home && S.home.rest === "photos" ? "photo" : "home") && !dragging) {
       const quiet = Date.now() - lastTouch;
       if (quiet > (over.firstChild ? 10 : 3) * 60000) {
         closeSheet();
         S.start = today();
-        go("photo");
+        H.edit = false;
+        go(S.home && S.home.rest === "photos" ? "photo" : "home");
         loadEvents();
       }
     }
   }, 1000);
   setInterval(function () {
     const holder = document.getElementById("show");
-    if (!atScreen() || !holder || pictures().length < 2) return;
+    const small = document.getElementById("hphoto");
+    if ((!holder && !small) || dragging || pictures().length < 2) return;
     slide = (slide + 1) % order.length;
-    showPhoto(holder, currentPhoto());
+    const p = currentPhoto();
+    if (holder) return void showPhoto(holder, p);
+    const next = photoImage("/photos/" + p.id + ".jpg", p.focus);
+    next.onload = function () { const old = small.querySelector("img"); if (old) small.replaceChild(next, old); };
   }, 25000);
   setInterval(function () { if (S.state && (S.state.me || S.state.screen)) load(); }, 10 * 60000);
   load();

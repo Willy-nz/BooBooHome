@@ -17,6 +17,9 @@ const { makeUpdates } = require("./updates");
 const { makeMusic } = require("./music");
 const { makeMonitor } = require("./monitor");
 const { makeHeat } = require("./heat");
+const { makeLists } = require("./lists");
+const { makeMeals } = require("./meals");
+const { readLayout, FIRST_LAYOUT } = require("./layout");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8" };
@@ -55,7 +58,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs, fetchPage }) {
   const auth = makeAuth(store);
   const startedAt = Date.now();
   const live = new Set();
@@ -71,6 +74,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const library = makeLibrary(store, { choicesDir, onFrame: () => tell("photos"), onState: () => tell("state") });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
   const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
+  const lists = makeLists(store);
+  const meals = makeMeals(store, { lists, fetchPage });
   const heat = makeHeat(store, { fetch, find: findHubs, onChange: () => tell("heat") });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
@@ -101,6 +106,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }
   };
 
+  const linkLimit = new Limiter(40, 10 * 60000);
+  const homeChanged = (answer) => { tell("home"); return answer || { ok: true }; };
   /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen), "house" (an admin or a linked screen). ---- */
   const routes = {
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
@@ -289,6 +296,33 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       tell("state");
       return { ok: true };
     }],
+
+    /* Home: its widgets, to-dos, things due, groceries, habits and meals. All of it is for the whole family, from phones and the kitchen screen. */
+    "GET /api/home": ["family", () => ({ ...lists.all(), ...meals.all(), layout: store.setting("home_layout", FIRST_LAYOUT), rest: store.setting("home_rest", "home") })],
+    "PUT /api/home/layout": ["family", (c) => { store.setSetting("home_layout", readLayout(c.body.layout)); return homeChanged(); }],
+    "PUT /api/home/rest": ["house", (c) => { store.setSetting("home_rest", oneOf(c.body.rest, "What it shows", ["home", "photos"])); return homeChanged(); }],
+    "POST /api/todos": ["family", (c) => homeChanged(lists.addTodo(c.body, c))],
+    "PATCH /api/todos/:id": ["family", (c) => homeChanged(lists.changeTodo(c.params.id, c.body))],
+    "POST /api/todos/:id/tick": ["family", (c) => homeChanged(lists.tickTodo(c.params.id, c.body))],
+    "DELETE /api/todos/:id": ["family", (c) => homeChanged(lists.removeTodo(c.params.id))],
+    "POST /api/groceries": ["family", (c) => homeChanged(lists.addGroceries(c.body, c))],
+    "POST /api/groceries/clear": ["family", () => homeChanged(lists.clearGot())],
+    "PATCH /api/groceries/:id": ["family", (c) => homeChanged(lists.changeGrocery(c.params.id, c.body))],
+    "DELETE /api/groceries/:id": ["family", (c) => homeChanged(lists.removeGrocery(c.params.id))],
+    "POST /api/habits": ["family", (c) => homeChanged(lists.addHabit(c.body))],
+    "PATCH /api/habits/:id": ["family", (c) => homeChanged(lists.changeHabit(c.params.id, c.body))],
+    "POST /api/habits/:id/tick": ["family", (c) => homeChanged(lists.tickHabit(c.params.id, c.body))],
+    "DELETE /api/habits/:id": ["family", (c) => homeChanged(lists.removeHabit(c.params.id))],
+    "POST /api/meals": ["family", (c) => homeChanged(meals.add(c.body))],
+    "POST /api/meals/link": ["signed", async (c) => {
+      if (!linkLimit.take(String(c.user.id))) throw new Problem(429, "That's a lot of links at once. Try again in ten minutes.");
+      return homeChanged(await meals.fromLink(c.body));
+    }],
+    "PATCH /api/meals/:id": ["family", (c) => homeChanged(meals.change(c.params.id, c.body))],
+    "DELETE /api/meals/:id": ["family", (c) => homeChanged(meals.remove(c.params.id))],
+    "POST /api/plan": ["family", (c) => homeChanged(meals.plan(c.body))],
+    "POST /api/plan/move": ["family", (c) => homeChanged(meals.move(c.body))],
+    "POST /api/plan/shop": ["family", (c) => homeChanged(meals.shop(c.body, c))],
 
     /* Heat pumps. Anyone in the family can press the buttons; the rules for following the weather are for admins. */
     "GET /api/heat": ["family", () => heat.view()],
@@ -592,6 +626,18 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           allow("signed");
           await library.setPoster(poster[1], await readBody(request, 2 * 1024 * 1024));
           return json(200, { ok: true });
+        }
+        const mealPicture = /^\/api\/meals\/(\d{1,9})\/picture$/.exec(url.pathname);
+        if (mealPicture && request.method === "POST") {
+          allow("family");
+          await meals.setPicture(mealPicture[1], await readBody(request, 12 * 1024 * 1024));
+          return json(200, homeChanged());
+        }
+        if (mealPicture && reading) {
+          allow("family");
+          const body = await meals.picture(mealPicture[1]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800" });
+          return response.end(request.method === "HEAD" ? undefined : body);
         }
         const kept = reading && /^\/library\/([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original)$/.exec(url.pathname);
         if (kept) {
