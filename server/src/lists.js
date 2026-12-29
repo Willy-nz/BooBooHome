@@ -55,12 +55,20 @@ function makeLists(store) {
     if (!store.get("select 1 as x from people where id = ?", Number(id) || 0)) throw new Problem(400, "Pick someone from the family.");
     return Number(id);
   };
-  const row = (table, id, word) => {
+  /** Someone's own to-dos and habits are theirs: not on the kitchen screen, and not on anyone else's phone. */
+  const me = (c) => (c && c.user ? c.user.id : 0);
+  const ownerOf = (b, c, was) => {
+    if (b.mine === undefined) return was;
+    if (!oneOf(b.mine, "Who it's for", [true, false])) return null;
+    if (!me(c)) throw new Problem(400, "Add your own things on your phone.");
+    return me(c);
+  };
+  const row = (table, id, word, c) => {
     const r = store.get(`select * from ${table} where id = ?`, Number(id) || 0);
-    if (!r) throw new Problem(404, `That ${word} has already gone.`);
+    if (!r || (r.owner_id && r.owner_id !== me(c))) throw new Problem(404, `That ${word} has already gone.`);
     return r;
   };
-  const showTodo = (t) => ({ id: t.id, kind: t.kind, title: t.title, person: t.person_id, due: t.due, repeat: t.repeat, done: Boolean(t.done_at) });
+  const showTodo = (t) => ({ id: t.id, kind: t.kind, title: t.title, person: t.person_id, due: t.due, repeat: t.repeat, mine: Boolean(t.owner_id), done: Boolean(t.done_at) });
   const dayAgo = () => Date.now() - 18 * 3600000; // ticked things stay in sight for the rest of the day, in case it was a slip
 
   function readTodo(b, was = {}) {
@@ -78,39 +86,39 @@ function makeLists(store) {
   }
 
   return {
-    all() {
+    all(c) {
       const t = today();
-      const habits = store.all("select h.id, h.name, h.person_id as person from habits h left join people p on p.id = h.person_id order by p.sort, h.sort, h.id");
+      const habits = store.all("select h.id, h.name, h.person_id as person, h.owner_id is not null as mine from habits h left join people p on p.id = h.person_id where h.owner_id is null or h.owner_id = ? order by p.sort, h.sort, h.id", me(c));
       const ticks = store.all("select habit_id, date from habit_days where date >= ?", addDays(t, -6));
       return {
-        todos: store.all("select * from todos where done_at is null or done_at > ? order by done_at is not null, due is null, due, sort, id", dayAgo()).map(showTodo),
+        todos: store.all("select * from todos where (done_at is null or done_at > ?) and (owner_id is null or owner_id = ?) order by done_at is not null, due is null, due, sort, id", dayAgo(), me(c)).map(showTodo),
         groceries: store.all("select id, name, amount, aisle, for_meal as forMeal, done_at is not null as done from groceries where done_at is null or done_at > ? order by id", dayAgo()).map((g) => ({ ...g, done: Boolean(g.done) })).sort((a, b) => a.done - b.done || ORDER.indexOf(a.aisle) - ORDER.indexOf(b.aisle)),
-        habits: habits.map((h) => ({ ...h, days: ticks.filter((x) => x.habit_id === h.id).map((x) => x.date) })),
+        habits: habits.map((h) => ({ ...h, mine: Boolean(h.mine), days: ticks.filter((x) => x.habit_id === h.id).map((x) => x.date) })),
       };
     },
     addTodo(b, c) {
       const t = readTodo(b);
-      const id = store.run("insert into todos (kind, title, person_id, due, repeat, sort, added_by, created_at) values (?,?,?,?,?,(select coalesce(max(sort), 0) + 1 from todos),?,?)", t.kind, t.title, t.person, t.due, t.repeat, who(c), Date.now()).lastInsertRowid;
-      return showTodo(row("todos", id, "one"));
+      const id = store.run("insert into todos (kind, title, person_id, due, repeat, sort, added_by, created_at, owner_id) values (?,?,?,?,?,(select coalesce(max(sort), 0) + 1 from todos),?,?,?)", t.kind, t.title, t.person, t.due, t.repeat, who(c), Date.now(), ownerOf(b, c, null)).lastInsertRowid;
+      return showTodo(row("todos", id, "one", c));
     },
-    changeTodo(id, b) {
-      const was = row("todos", id, "one");
+    changeTodo(id, b, c) {
+      const was = row("todos", id, "one", c);
       const t = readTodo(b, was);
-      store.run("update todos set kind = ?, title = ?, person_id = ?, due = ?, repeat = ? where id = ?", t.kind, t.title, t.person, t.due, t.repeat, was.id);
-      return showTodo(row("todos", id, "one"));
+      store.run("update todos set kind = ?, title = ?, person_id = ?, due = ?, repeat = ?, owner_id = ? where id = ?", t.kind, t.title, t.person, t.due, t.repeat, ownerOf(b, c, was.owner_id), was.id);
+      return showTodo(row("todos", id, "one", c));
     },
     /** Ticks it. One that repeats moves on to its next day instead of being finished. "undo" is what to send back to undo it. */
-    tickTodo(id, b) {
-      const was = row("todos", id, "one");
+    tickTodo(id, b, c) {
+      const was = row("todos", id, "one", c);
       const on = oneOf(b.done, "Done", [true, false]);
       if (on && was.repeat && was.due) {
         store.run("update todos set due = ? where id = ?", nextDue(was.due, was.repeat), was.id);
-        return { todo: showTodo(row("todos", id, "one")), undo: { due: was.due } };
+        return { todo: showTodo(row("todos", id, "one", c)), undo: { due: was.due } };
       }
       store.run("update todos set done_at = ? where id = ?", on ? Date.now() : null, was.id);
-      return { todo: showTodo(row("todos", id, "one")), undo: null };
+      return { todo: showTodo(row("todos", id, "one", c)), undo: null };
     },
-    removeTodo: (id) => void store.run("delete from todos where id = ?", row("todos", id, "one").id),
+    removeTodo: (id, c) => void store.run("delete from todos where id = ?", row("todos", id, "one", c).id),
 
     /** One thing, or a whole pasted list. Something already on the list isn't added twice. */
     addGroceries(b, c) {
@@ -144,23 +152,24 @@ function makeLists(store) {
     removeGrocery: (id) => void store.run("delete from groceries where id = ?", row("groceries", id, "one").id),
     clearGot: () => void store.run("delete from groceries where done_at is not null"),
 
-    addHabit(b) {
-      store.run("insert into habits (name, person_id, sort, created_at) values (?,?,(select coalesce(max(sort), 0) + 1 from habits),?)", text(b.name, "The habit", { max: 60 }), personOf(b.person), Date.now());
+    addHabit(b, c) {
+      store.run("insert into habits (name, person_id, sort, created_at, owner_id) values (?,?,(select coalesce(max(sort), 0) + 1 from habits),?,?)", text(b.name, "The habit", { max: 60 }), personOf(b.person), Date.now(), ownerOf(b, c, null));
       return { ok: true };
     },
-    changeHabit(id, b) {
-      store.run("update habits set name = ?, person_id = ? where id = ?", text(b.name, "The habit", { max: 60 }), personOf(b.person), row("habits", id, "habit").id);
+    changeHabit(id, b, c) {
+      const was = row("habits", id, "habit", c);
+      store.run("update habits set name = ?, person_id = ?, owner_id = ? where id = ?", text(b.name, "The habit", { max: 60 }), personOf(b.person), ownerOf(b, c, was.owner_id), was.id);
       return { ok: true };
     },
-    tickHabit(id, b) {
-      const h = row("habits", id, "habit");
+    tickHabit(id, b, c) {
+      const h = row("habits", id, "habit", c);
       const d = date(b.date, "The day");
       if (d > today() || d < addDays(today(), -6)) throw new Problem(400, "Only this past week can be ticked.");
       if (oneOf(b.done, "Done", [true, false])) store.run("insert or ignore into habit_days (habit_id, date) values (?,?)", h.id, d);
       else store.run("delete from habit_days where habit_id = ? and date = ?", h.id, d);
       return { ok: true };
     },
-    removeHabit: (id) => void store.run("delete from habits where id = ?", row("habits", id, "habit").id),
+    removeHabit: (id, c) => void store.run("delete from habits where id = ?", row("habits", id, "habit", c).id),
   };
 }
 module.exports = { makeLists, readItem, nextDue, aisleOf };

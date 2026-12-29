@@ -7,7 +7,7 @@ const { start } = require("./helpers");
 const { addDays, today } = require("../src/util");
 const { readItem, nextDue, aisleOf } = require("../src/lists");
 const { readRecipe, isPrivate } = require("../src/meals");
-const { FIRST_LAYOUT } = require("../src/layout");
+const { FRAME_LAYOUT, PHONE_LAYOUT } = require("../src/layout");
 
 const beach = fs.readFileSync(path.join(__dirname, "pictures", "beach.jpg"));
 const PAGE = `<html><head><meta property="og:title" content="Not this one"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage"},{"@type":["Recipe"],"name":"Mum&#39;s mince &amp; cheese pie","image":[{"url":"/pie.jpg"}],"totalTime":"PT1H15M","recipeIngredient":["500g mince","1 onion, chopped"],"recipeInstructions":[{"@type":"HowToSection","itemListElement":[{"@type":"HowToStep","text":"Brown the <b>mince</b>."},{"@type":"HowToStep","text":"Bake."}]}]}]}</script></head></html>`;
@@ -129,15 +129,45 @@ test("a recipe is read from its page, and only from the public internet", async 
 test("Home's arrangement is kept, checked, and the kitchen screen can use it all", async (t) => {
   const s = await start(t);
   const { b } = await s.parent();
-  assert.deepEqual((await home(b)).layout, FIRST_LAYOUT);
+  assert.deepEqual((await home(b)).layout, PHONE_LAYOUT);
   const mine = [{ w: "todo", size: 6 }, { w: "photo", size: 3 }];
   assert.equal((await b.call("PUT", "/api/home/layout", { layout: mine })).status, 200);
   for (const bad of [[{ w: "nope", size: 3 }], [{ w: "todo", size: 4 }], [mine[0], mine[0]], "x"]) assert.equal((await b.call("PUT", "/api/home/layout", { layout: bad })).status, 400);
   const { b: screen } = await s.linkScreen(b);
-  assert.deepEqual((await home(screen)).layout, mine);
+  // The kitchen screen and each phone keep their own.
+  assert.deepEqual((await home(screen)).layout, FRAME_LAYOUT);
+  await screen.call("PUT", "/api/home/layout", { layout: [{ w: "week", size: 6 }] });
+  assert.deepEqual((await home(b)).layout, mine);
+  assert.deepEqual((await home(screen)).layout, [{ w: "week", size: 6 }]);
   assert.equal((await screen.post("/api/groceries", { items: "eggs" })).status, 200);
   assert.equal((await screen.call("PUT", "/api/home/rest", { rest: "photos" })).status, 200);
   assert.equal((await home(b)).rest, "photos");
   const stranger = s.browser();
   for (const [how, where] of [["GET", "/api/home"], ["POST", "/api/todos"], ["POST", "/api/groceries"], ["POST", "/api/plan"], ["POST", "/api/meals/link"], ["PUT", "/api/home/layout"], ["GET", "/api/meals/1/picture"]]) assert.ok([401, 403].includes((await stranger.call(how, where, how === "GET" ? undefined : {})).status), where);
+});
+
+test("what's just for me stays on my phone", async (t) => {
+  const s = await start(t);
+  const { b } = await s.parent();
+  const { b: screen } = await s.linkScreen(b);
+  const will = s.browser();
+  await s.join(will, (await b.post("/api/logins/invite", { name: "Sam", role: "admin" })).data.link.split("#join=")[1], "sam");
+  await b.post("/api/todos", { kind: "todo", title: "Mine", mine: true });
+  await b.post("/api/todos", { kind: "todo", title: "Everyone's" });
+  await b.post("/api/habits", { name: "My habit", mine: true });
+  const h = await home(b);
+  assert.deepEqual(h.todos.map((x) => [x.title, x.mine]), [["Mine", true], ["Everyone's", false]]);
+  for (const other of [screen, will]) {
+    const o = await home(other);
+    assert.deepEqual(o.todos.map((x) => x.title), ["Everyone's"]);
+    assert.deepEqual(o.habits, []);
+    assert.equal((await other.post(`/api/todos/${h.todos[0].id}/tick`, { done: true })).status, 404);
+    assert.equal((await other.patch(`/api/todos/${h.todos[0].id}`, { title: "x" })).status, 404);
+    assert.equal((await other.del(`/api/todos/${h.todos[0].id}`)).status, 404);
+    assert.equal((await other.patch(`/api/habits/${h.habits[0].id}`, { name: "x" })).status, 404);
+    assert.equal((await other.del(`/api/habits/${h.habits[0].id}`)).status, 404);
+  }
+  assert.equal((await screen.post("/api/todos", { kind: "todo", title: "x", mine: true })).status, 400);
+  await b.patch(`/api/todos/${h.todos[0].id}`, { mine: false });
+  assert.equal((await home(screen)).todos.length, 2);
 });

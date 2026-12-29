@@ -1255,7 +1255,7 @@
     return wcard("This week", more("Whole week", function () { go("week"); }), h("div", { class: "days" }, days.map(function (d, i) {
       const day = parse(d);
       return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
-        h("div", { class: "kevents" }, eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), dueOn(d).map(dueLine), jobsLine(jobsOn(S.near, d))), dinnerCell(d));
+        h("div", { class: "kevents" }, eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), dueOn(d).map(dueLine), jobsLine(S.state.screen ? 0 : jobsOn(S.near, d))), dinnerCell(d));
     })));
   }
   function dueOn(d) { return (S.home ? S.home.todos : []).filter(function (x) { return !x.done && x.due === d; }); }
@@ -1294,7 +1294,7 @@
   function tickRow(x, o) {
     const p = person(x.person);
     const tick = button("tickbox" + (x.done ? " on" : ""), x.done ? "✓" : "", doing(function () { return tickTodo(x); }), { "aria-label": (x.done ? "Not done: " : "Done: ") + x.title, "aria-pressed": String(x.done) });
-    const line = h("div", { class: "trow row" + (x.done ? " done" : "") }, tick, button("grow tname", [x.title, x.due && o && o.when ? h("span", { class: "small q" }, " " + daysWords(x.due)) : null], function () { todoSheet(x); }), p ? h("span", { class: "c" + p.colour, title: p.name }, h("i", { class: "dot" })) : null);
+    const line = h("div", { class: "trow row" + (x.done ? " done" : "") }, tick, button("grow tname", [x.title, x.mine ? h("span", { class: "small q" }, x.due && o && o.when ? " just me," : " just me") : null, x.due && o && o.when ? h("span", { class: "small q" }, " " + daysWords(x.due)) : null], function () { todoSheet(x); }), p ? h("span", { class: "c" + p.colour, title: p.name }, h("i", { class: "dot" })) : null);
     if (!x.done && atScreen()) dragTo(line, { label: x.title, zones: "[data-drop]", drop: function (z) { change("PATCH", "/api/todos/" + x.id, { due: z.getAttribute("data-drop").split("|")[0] }).catch(function (e) { toast(e.message); }); } });
     return line;
   }
@@ -1387,6 +1387,15 @@
     const t = today();
     sheet("Add", h("div", { class: "pair" }, [["To-do", function () { todoSheet(null, { kind: "todo" }); }], ["Groceries", grocerySheet], ["Calendar", function () { eventSheet(null, { date: S.page === "week" && S.start > t ? S.start : t }); }], ["Dinner", function () { pickMeal(planned(t, "dinner") ? addDays(t, 1) : t, "dinner"); }], ["Due around the house", function () { todoSheet(null, { kind: "house" }); }], ["Habit", function () { habitSheet(null); }]].map(function (x) { return button("card addtile", h("b", {}, x[0]), x[1]); })));
   }
+  /** On a phone: is it for everyone, or only here? The kitchen screen only has what's for everyone. */
+  function mineChips(get, set) {
+    if (atScreen()) return null;
+    const box = h("div", { class: "chips", role: "group", "aria-label": "Who sees it" });
+    const paintIt = function () { clear(box); put(box, [["Family", false], ["Just me", true]].map(function (x) { return button("chip", x[0], function () { set(x[1]); paintIt(); }, { "aria-pressed": String(get() === x[1]) }); })); };
+    paintIt();
+    return box;
+  }
+  function lastMine(v) { try { if (v !== undefined) localStorage.setItem("booboo-mine", v ? "1" : ""); return localStorage.getItem("booboo-mine") === "1"; } catch (e) { return Boolean(v); } }
   function whoChips(get, set) {
     const box = h("div", { class: "chips", role: "group", "aria-label": "Who" });
     const paintIt = function () {
@@ -1400,6 +1409,7 @@
     const kind = x ? x.kind : d.kind;
     const house = kind === "house";
     let who = x ? x.person : null;
+    let mine = x ? x.mine : !atScreen() && !house && lastMine();
     let due = x ? x.due : null;
     const title = h("input", { type: "text", maxlength: 200, required: true, value: x ? x.title : "", autocomplete: "off", placeholder: house ? "Such as recycling bin, car rego" : "" });
     const day = h("input", { type: "date", value: due || "", required: house });
@@ -1413,18 +1423,25 @@
     };
     drawQuick();
     day.addEventListener("change", drawQuick);
+    const people = whoChips(function () { return who; }, function (v) { who = v; });
+    people.hidden = mine;
     const opts = h("div", { class: "col" }, h("div", { class: "pair" }, field(house ? "Next due" : "Day", day), field("How often", often)));
     sheet(x ? "Change it" : house ? "Due around the house" : "Add a to-do", h("form", { class: "col", onsubmit: doing(async function () {
       const body = { kind: kind, title: title.value, person: who, due: day.value || null, repeat: often.value || null };
+      if (!atScreen()) { body.mine = mine; if (mine) body.person = null; if (!house) lastMine(mine); }
       closeSheet();
       if (x) await change("PATCH", "/api/todos/" + x.id, body); else await change("POST", "/api/todos", body);
-    }) }, field(house ? "What's due?" : "What needs doing?", title), house ? null : quick, whoChips(function () { return who; }, function (v) { who = v; }), opts, h("button", { type: "submit", class: "btn wide" }, x ? "Save" : "Add")),
+    }) }, field(house ? "What's due?" : "What needs doing?", title), house ? null : quick, mineChips(function () { return mine; }, function (v) { mine = v; people.hidden = v; }), people, opts, h("button", { type: "submit", class: "btn wide" }, x ? "Save" : "Add")),
     x ? h("div", { class: "row" }, button("btn2 grow", house ? "Move to to-dos" : "Move to the house list", doing(async function () { if (!house && !day.value) throw new Error("Pick the day it's due first."); await change("PATCH", "/api/todos/" + x.id, { kind: house ? "todo" : "house", due: day.value || null }); closeSheet(); })), button("btn2 grow", "Remove", doing(async function () { await change("DELETE", "/api/todos/" + x.id); closeSheet(); }))) : null);
     if (!x) title.focus();
   }
   function habitSheet(x) {
-    let who = x ? x.person : S.state.me ? null : null;
+    let who = x ? x.person : null;
+    let mine = x ? x.mine : !atScreen(); // a habit added on a phone is its owner's, unless they say otherwise
+    const people = whoChips(function () { return who; }, function (v) { who = v; });
+    people.hidden = mine;
     const name = h("input", { type: "text", maxlength: 60, required: true, value: x ? x.name : "", autocomplete: "off", placeholder: "Such as 10 minutes outside" });
+    const habitBody = function () { const b = { name: name.value, person: mine ? null : who }; if (!atScreen()) b.mine = mine; return b; };
     const t = today();
     sheet(x ? x.name : "A habit", x ? h("div", { class: "row hweek" }, [6, 5, 4, 3, 2, 1, 0].map(function (n) {
       const d = addDays(t, -n);
@@ -1432,8 +1449,8 @@
       return button("hday" + (on ? " on" : ""), [h("span", { class: "small" }, DAYS[parse(d).getDay()]), h("b", {}, on ? "✓" : "·")], doing(async function () { await change("POST", "/api/habits/" + x.id + "/tick", { date: d, done: !on }); habitSheet(S.home.habits.filter(function (y) { return y.id === x.id; })[0]); }), { "aria-pressed": String(on), "aria-label": sayDay(d) });
     })) : null, h("form", { class: "col", onsubmit: doing(async function () {
       closeSheet();
-      if (x) await change("PATCH", "/api/habits/" + x.id, { name: name.value, person: who }); else await change("POST", "/api/habits", { name: name.value, person: who });
-    }) }, field("What is it?", name), whoChips(function () { return who; }, function (v) { who = v; }), h("button", { type: "submit", class: "btn wide" }, x ? "Save" : "Add")), x ? button("btn2 wide", "Retire it", confirming("Tap again to retire it", async function () { await change("DELETE", "/api/habits/" + x.id); closeSheet(); })) : h("p", { class: "small q" }, "Blank days are fine. Nothing counts what you missed."));
+      if (x) await change("PATCH", "/api/habits/" + x.id, habitBody()); else await change("POST", "/api/habits", habitBody());
+    }) }, field("What is it?", name), mineChips(function () { return mine; }, function (v) { mine = v; people.hidden = v; }), people, h("button", { type: "submit", class: "btn wide" }, x ? "Save" : "Add")), x ? button("btn2 wide", "Retire it", confirming("Tap again to retire it", async function () { await change("DELETE", "/api/habits/" + x.id); closeSheet(); })) : h("p", { class: "small q" }, "Blank days are fine. Nothing counts what you missed."));
     if (!x) name.focus();
   }
   function grocerySheet() {
@@ -1469,14 +1486,14 @@
       const words = box.value.trim();
       if (!words) return;
       box.value = "";
-      (kind === "groceries" ? change("POST", "/api/groceries", { items: words }) : change("POST", "/api/todos", { kind: "todo", title: words })).catch(function (x) { box.value = words; toast(x.message); });
-    } }, h("div", { class: "grow" }, box), h("button", { type: "submit", class: "btn" }, "Add"));
+      (kind === "groceries" ? change("POST", "/api/groceries", { items: words }) : change("POST", "/api/todos", { kind: "todo", title: words, mine: lastMine() })).catch(function (x) { box.value = words; toast(x.message); });
+    } }, h("div", { class: "grow" }, box), h("button", { type: "submit", class: "btn" }, "Add"), kind === "todo" ? h("div", { class: "qmine" }, mineChips(function () { return lastMine(); }, function (v) { lastMine(v); })) : null);
   }
   function listsBody() {
     const one = { todo: todoList, groceries: groceryList, house: houseList, habits: habitList };
     if (!S.home) return h("div", { id: "lists" }, "Loading…");
     if (!atScreen()) return h("div", { id: "lists", class: "col" }, one[H.tab]());
-    return h("div", { id: "lists", class: "lgrid" }, LISTS.map(function (t) { return h("section", { class: "card wcard" }, h("div", { class: "row whead" }, h("h2", { class: "t grow" }, t[1]), button("plus", "+", function () { if (t[0] === "groceries") grocerySheet(); else if (t[0] === "habits") habitSheet(null); else todoSheet(null, { kind: t[0] }); }, { "aria-label": "Add to " + t[1] })), h("div", { class: "lscroll" }, one[t[0]]())); }));
+    return h("div", { id: "lists", class: "lgrid" }, LISTS.filter(function (t) { return t[0] !== "habits" || S.home.habits.length; }).map(function (t) { return h("section", { class: "card wcard" }, h("div", { class: "row whead" }, h("h2", { class: "t grow" }, t[1]), button("plus", "+", function () { if (t[0] === "groceries") grocerySheet(); else if (t[0] === "habits") habitSheet(null); else todoSheet(null, { kind: t[0] }); }, { "aria-label": "Add to " + t[1] })), h("div", { class: "lscroll" }, one[t[0]]())); }));
   }
   function boxed(list) { return atScreen() ? h("div", {}, list) : h("section", { class: "card" }, list); }
   function todoList() {

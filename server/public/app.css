@@ -317,3 +317,4 @@ select.mini{width:100%;min-width:0;border:1.5px solid var(--line);border-radius:
 .dinnercard .row>.btn2{margin-left:0;margin-right:.5rem}
 .wslim{text-align:left;width:100%}.wslim>*+*{margin-top:.35rem}.w .clock{font-size:2.7rem;line-height:1.05}.wnow{text-align:right;margin-left:.5rem}.wnow .t{font-size:1.9rem;line-height:1.05}
 .wdays{display:flex;justify-content:space-between;border-top:1.5px solid var(--soft);padding-top:.5rem;margin-top:auto!important}.wdays>span{display:flex;align-items:center}.wdays svg{margin:0 .25rem}.wtemps{width:4.4rem;text-align:right}
+.quick{flex-wrap:wrap}.qmine{width:100%;margin:.5rem 0 0!important}.lgrid:not(.tiles3)>:last-child:nth-child(odd){grid-column:1/-1}

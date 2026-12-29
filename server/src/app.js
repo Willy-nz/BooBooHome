@@ -20,7 +20,7 @@ const { makeCameras } = require("./cameras");
 const { makeHeat } = require("./heat");
 const { makeLists } = require("./lists");
 const { makeMeals } = require("./meals");
-const { readLayout, FIRST_LAYOUT } = require("./layout");
+const { readLayout, FRAME_LAYOUT, PHONE_LAYOUT } = require("./layout");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4" };
@@ -109,6 +109,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   };
 
   const linkLimit = new Limiter(40, 10 * 60000);
+  const layoutOf = (c) => (c.user ? `home_layout_user_${c.user.id}` : `home_layout_screen_${c.screen.id}`);
   const homeChanged = (answer) => { tell("home"); return answer || { ok: true }; };
   /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen), "house" (an admin or a linked screen). ---- */
   const routes = {
@@ -186,6 +187,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "DELETE /api/logins/:id": ["admin", (c) => {
       if (Number(c.params.id) === c.user.id) throw new Problem(400, "You can't remove your own login.");
       if (!store.run("delete from users where id = ?", c.params.id).changes) throw new Problem(404, "That login has already been removed.");
+      store.setSetting(`home_layout_user_${Number(c.params.id)}`, null);
       dropClients((client) => client.userId === Number(c.params.id));
       return { ok: true };
     }],
@@ -315,21 +317,21 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
     "DELETE /api/cameras/link": ["admin", async () => { const answer = await cameras.unlink(); tell("state"); return answer; }],
 
-    "GET /api/home": ["family", () => ({ ...lists.all(), ...meals.all(), layout: store.setting("home_layout", FIRST_LAYOUT), rest: store.setting("home_rest", "home") })],
-    "PUT /api/home/layout": ["family", (c) => { store.setSetting("home_layout", readLayout(c.body.layout)); return homeChanged(); }],
+    "GET /api/home": ["family", (c) => ({ ...lists.all(c), ...meals.all(), layout: store.setting(layoutOf(c), c.user ? PHONE_LAYOUT : FRAME_LAYOUT), rest: store.setting("home_rest", "home") })],
+    "PUT /api/home/layout": ["family", (c) => { store.setSetting(layoutOf(c), readLayout(c.body.layout)); return homeChanged(); }],
     "PUT /api/home/rest": ["house", (c) => { store.setSetting("home_rest", oneOf(c.body.rest, "What it shows", ["home", "photos"])); return homeChanged(); }],
     "POST /api/todos": ["family", (c) => homeChanged(lists.addTodo(c.body, c))],
-    "PATCH /api/todos/:id": ["family", (c) => homeChanged(lists.changeTodo(c.params.id, c.body))],
-    "POST /api/todos/:id/tick": ["family", (c) => homeChanged(lists.tickTodo(c.params.id, c.body))],
-    "DELETE /api/todos/:id": ["family", (c) => homeChanged(lists.removeTodo(c.params.id))],
+    "PATCH /api/todos/:id": ["family", (c) => homeChanged(lists.changeTodo(c.params.id, c.body, c))],
+    "POST /api/todos/:id/tick": ["family", (c) => homeChanged(lists.tickTodo(c.params.id, c.body, c))],
+    "DELETE /api/todos/:id": ["family", (c) => homeChanged(lists.removeTodo(c.params.id, c))],
     "POST /api/groceries": ["family", (c) => homeChanged(lists.addGroceries(c.body, c))],
     "POST /api/groceries/clear": ["family", () => homeChanged(lists.clearGot())],
     "PATCH /api/groceries/:id": ["family", (c) => homeChanged(lists.changeGrocery(c.params.id, c.body))],
     "DELETE /api/groceries/:id": ["family", (c) => homeChanged(lists.removeGrocery(c.params.id))],
-    "POST /api/habits": ["family", (c) => homeChanged(lists.addHabit(c.body))],
-    "PATCH /api/habits/:id": ["family", (c) => homeChanged(lists.changeHabit(c.params.id, c.body))],
-    "POST /api/habits/:id/tick": ["family", (c) => homeChanged(lists.tickHabit(c.params.id, c.body))],
-    "DELETE /api/habits/:id": ["family", (c) => homeChanged(lists.removeHabit(c.params.id))],
+    "POST /api/habits": ["family", (c) => homeChanged(lists.addHabit(c.body, c))],
+    "PATCH /api/habits/:id": ["family", (c) => homeChanged(lists.changeHabit(c.params.id, c.body, c))],
+    "POST /api/habits/:id/tick": ["family", (c) => homeChanged(lists.tickHabit(c.params.id, c.body, c))],
+    "DELETE /api/habits/:id": ["family", (c) => homeChanged(lists.removeHabit(c.params.id, c))],
     "POST /api/meals": ["family", (c) => homeChanged(meals.add(c.body))],
     "POST /api/meals/link": ["signed", async (c) => {
       if (!linkLimit.take(String(c.user.id))) throw new Problem(429, "That's a lot of links at once. Try again in ten minutes.");

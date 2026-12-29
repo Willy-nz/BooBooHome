@@ -67,7 +67,7 @@ const MIGRATIONS = [
   `
   create table todos (
     id integer primary key autoincrement, kind text not null check (kind in ('todo','house')), title text not null, person_id integer references people(id) on delete set null,
-    due text, repeat text, done_at integer, sort integer not null, added_by text not null, created_at integer not null
+    due text, repeat text, done_at integer, sort integer not null, added_by text not null, created_at integer not null, owner_id integer references users(id) on delete cascade
   ) strict;
   create table groceries (
     id integer primary key autoincrement, name text not null, amount text, aisle text not null, for_meal text, done_at integer, added_by text not null, created_at integer not null
@@ -80,7 +80,7 @@ const MIGRATIONS = [
     date text not null, slot text not null check (slot in ('breakfast','lunch','snack','dinner')), meal_id integer references meals(id) on delete cascade, words text,
     shopped integer not null default 0, primary key (date, slot)
   ) strict;
-  create table habits (id integer primary key autoincrement, name text not null, person_id integer references people(id) on delete set null, sort integer not null, created_at integer not null) strict;
+  create table habits (id integer primary key autoincrement, name text not null, person_id integer references people(id) on delete set null, sort integer not null, created_at integer not null, owner_id integer references users(id) on delete cascade) strict;
   create table habit_days (habit_id integer not null references habits(id) on delete cascade, date text not null, primary key (habit_id, date)) strict;
   `,
 ];
