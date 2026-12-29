@@ -1088,7 +1088,16 @@
     if (w === "cameras") return camerasOn();
     return true;
   }
-  function homeWidgets() { return (S.home ? S.home.layout : []).filter(function (x) { return widgetReady(x.w); }); }
+  /** Music is on Home only while something plays, and for two minutes after, so a pause can be undone. */
+  function musicShows() {
+    if ((M.now || []).some(function (g) { return g.playing; })) { M.heard = Date.now(); return true; }
+    const left = 120000 - (Date.now() - (M.heard || 0));
+    if (left <= 0 || left > 120000) return false;
+    clearTimeout(M.gone);
+    M.gone = setTimeout(function () { if (S.page === "home" && !over.firstChild) draw(); }, left + 50);
+    return true;
+  }
+  function homeWidgets() { return (S.home ? S.home.layout : []).filter(function (x) { return widgetReady(x.w) && (x.w !== "music" || H.edit || musicShows()); }); }
   /** Puts the widgets in rows that always fill the width, so there's never a gap. */
   function homeBody() {
     if (!S.home) return h("p", { class: "q" }, "Loading…");
