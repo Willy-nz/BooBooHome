@@ -1119,6 +1119,7 @@
           item("Kitchen screen", "Link the screen on the wall", doing(screensSheet)),
           item("Logins", "Add someone's phone", doing(loginsSheet)),
           item("Weather", s.household.place || "Pick your town", placeSheet),
+          item("Work photos in Tohyee", "Let Tohyee show the Work folder", doing(workShareSheet)),
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
           item("Tohyee reports", s.reports.linked ? s.reports.picked + " picked" : "Show a report from Analytics", doing(reportsSheet)),
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet)) : null,
@@ -1416,6 +1417,22 @@
     sheet("Tohyee calendar", h("p", {}, "In Tohyee, open Shared calendar, then Screens. Choose “Look and change” and make a key called Kitchen."),
       h("form", { class: "col", onsubmit: doing(async function () { const r = await api("POST", "/api/tohyee", { url: url.value, key: key.value }); closeSheet(); await load(); toast("Linked to " + r.organisation + "."); }) }, field("Tohyee's address", url), field("Screen key", key), h("button", { type: "submit", class: "btn wide" }, "Link it")),
       h("p", { class: "small q" }, "Leave the address as it is if Tohyee is on the same server. Everyone in that organisation sees family events you add. Events already in BooBooHome stay here."));
+  }
+  /** A key for Tohyee that only opens the Work folder. It's shown once. */
+  async function workShareSheet() {
+    const s = await api("GET", "/api/work-share");
+    const make = async function () {
+      const key = (await api("POST", "/api/work-share", {})).key;
+      const box = h("input", { type: "text", readonly: true, value: key });
+      sheet("Work photos in Tohyee", h("p", {}, "In Tohyee, open Work photos and paste this key. Copy it now: it isn't shown again."), field("Key", box),
+        button("btn wide", "Copy", doing(async function () {
+          try { await navigator.clipboard.writeText(key); toast("Copied."); } catch (e) { box.focus(); box.select(); toast("Press and hold the key to copy it."); }
+        })));
+    };
+    sheet("Work photos in Tohyee", h("p", {}, s.on ? "Tohyee can see the Work folder." + (s.used ? " It last looked " + new Date(s.used).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + "." : " It hasn't looked yet.") : "Tohyee can show the photos and videos in Work. It never sees Personal, and can't change anything."),
+      h("p", { class: "small q" }, "Everyone in that Tohyee organisation, apart from farm staff and people who only view reports, can see them."),
+      s.on ? button("btn2 wide", "Make a new key", confirming("Tap again: the old key stops", make)) : button("btn wide", "Make a key", doing(make)),
+      s.on ? button("btn2 wide", "Stop sharing", confirming("Tap again to stop", async function () { await api("DELETE", "/api/work-share"); closeSheet(); toast("Tohyee can't see them now."); })) : null);
   }
   /** Sign in to Tohyee once, then tick what to show. */
   async function reportsSheet() {

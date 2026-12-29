@@ -9,6 +9,7 @@ const qrcode = require("qrcode-generator");
 const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter, addressKey } = require("./util");
 const { makeAuth } = require("./auth");
 const { makeCalendar } = require("./calendar");
+const { makeWorkShare } = require("./work-share");
 const { makeReports } = require("./reports");
 const { makeWeather } = require("./weather");
 const { cleanJpeg } = require("./photos");
@@ -68,6 +69,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const reports = makeReports(store, { fetch, linkedUrl: () => calendar.tohyee.status().url || null, onChange: () => tell("reports") });
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
   const library = makeLibrary(store, { choicesDir, onFrame: () => tell("photos"), onState: () => tell("state") });
+  const workShare = makeWorkShare(store, { library });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
   const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
@@ -261,6 +263,12 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "DELETE /api/events/:id": ["family", async (c) => {
       await calendar.remove(c.params.id, c.query.get("version"), c.query.get("onDate"));
       return changed("events", { ok: true });
+    }],
+    "GET /api/work-share": ["admin", () => workShare.status()],
+    "POST /api/work-share": ["admin", (c) => workShare.start(c.user.name)],
+    "DELETE /api/work-share": ["admin", () => {
+      workShare.stop();
+      return workShare.status();
     }],
     "POST /api/tohyee": ["admin", async (c) => {
       const organisation = await calendar.tohyee.connect(c.body.url, c.body.key);
@@ -513,6 +521,17 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           allow("signed");
           if (request.headers["content-type"] !== "image/jpeg") throw new Problem(415, "Photos come as JPEGs.");
           return json(201, { id: library.addToFrame(cleanJpeg(await readBody(request, 6 * 1024 * 1024)), user.name) });
+        }
+        // Tohyee's server, looking in the Work folder with its own key (work-share.js). Cookies don't count here.
+        const work = door === "main" && reading && /^\/api\/work\/v1\/(?:list|([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original))$/.exec(url.pathname);
+        if (work) {
+          workShare.check(request.headers.authorization, c.address);
+          if (!work[1]) return json(200, workShare.list(url.searchParams.get("before")));
+          workShare.only(work[1]);
+          if (work[2] === "original") return sendFile(request, response, library.original(work[1]), url.searchParams.has("save"));
+          const body = await library.preview(work[1], work[2][0]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=3600" });
+          return response.end(request.method === "HEAD" ? undefined : body);
         }
         // Back from Tohyee's sign-in. The browser may have opened Tohyee in a window that isn't signed in here, so the one-time word it brings is the proof.
         if (url.pathname === "/api/reports/signed-in" && request.method === "GET" && door === "main") {

@@ -4,12 +4,13 @@ The owner's choice (28 Dec 2026): all the family's photos on their server, not e
 
 | Folder | What | Who can open it |
 |---|---|---|
-| `Work` | Business photos and videos | People with a login. Tohyee and its AI, once that part is built |
+| `Work` | Business photos and videos | People with a login. Tohyee, with a key an admin makes |
 | `Personal` | Family | People with a login |
 | `Frame` | Copies of the ones picked for the kitchen screen; the originals are in Personal or Work | The kitchen screen too |
 
 **Family photos never go to an AI.** Only `Work` may ever be shared with Tohyee.
 
+- **Tohyee and Work** (`src/work-share.js`): under More, an admin makes a key for Tohyee. With it Tohyee's server can list, show and play what's in `Work` (`/api/work/v1`, on the people's address only) and nothing else. It can't add, change or delete. One key at a time; only its SHA-256 is kept. The folder is checked on every request, so a photo moved to Personal stops showing at once. Tohyee's AI doesn't get them yet.
 - **Choosing where:** in the server's window, Photos. `tools.ps1` makes `BooBooHome Photos` inside the picked folder, lets only the BooBooHome service, administrators and the person who picked it open it, and writes the choice in `%ProgramData%\BooBooHome\choices`, which the service can read but not change. Picking another place copies everything there, checks each file, then switches. The old folder is left for the owner to delete.
 - **The folders are what's true** (`src/library.js`). The database only remembers what's in them, and looks again every five minutes, so photos copied in, moved or deleted with Windows are noticed. `.booboohome-photos` marks the right drive: without it nothing is taken for deleted.
 - **From phones:** pieces of 2 MB, so a cut-off send carries on. New ones go in a folder for the month they were taken. The same photo is kept once in each folder.
