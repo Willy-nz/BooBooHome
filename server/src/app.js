@@ -113,7 +113,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], screens: c.user.role === "admin" ? store.get("select count(*) as n from screens").n : 0, library: library.summary() };
       if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
