@@ -997,6 +997,19 @@
   function hasBusiness() { return Boolean(S.state.reports.picked || (S.state.tohyee.linked && S.state.tohyee.summary)); }
   function businessName() { return S.state.tohyee.organisation || S.state.reports.organisation || "Business"; }
   function count(value, label) { return h("section", { class: "card" }, bigger(String(value), 2.6), h("p", {}, label)); }
+  /** Workshop at a glance: how many jobs are at each stage, and the most pressing ones. Jobs are moved in Tohyee. */
+  function workshopSummary(w, week, orders) {
+    const mark = { overdue: ["c4", "Overdue"], rush: ["c2", "Rush"], soon: ["c5", "Due soon"], slow: ["c1", "Sitting a while"] };
+    return h("section", {}, h("h2", { class: "t rhead" }, "Workshop"),
+      h("p", { class: "q rwhen" }, [w.open + " open", w.late ? w.late + " late" : null, w.dueToday ? w.dueToday + " due today" : null, week + " due in the next 7 days", w.finishedThisWeek + " finished this week"].filter(Boolean).join(" · ")),
+      !w.open ? h("p", { class: "card" }, "No jobs open.") : null,
+      h("div", { class: "rgrid" }, w.stages.map(function (x) { return count(x.jobs, x.waiting); }), orders === null ? null : count(orders, "Orders to send")),
+      w.next.length ? h("h3", { class: "t wnext" }, "Most pressing") : null,
+      h("div", { class: "rgrid wjobs" }, w.next.map(function (x) {
+        const m = mark[x.level];
+        return h("section", { class: "card" + (m ? " wmark " + m[0] : "") }, h("p", {}, h("b", {}, x.what)), h("p", {}, x.waiting), h("p", { class: "small q" }, (x.level === "soon" && x.dueOn ? "Due soon: " + sayDate(x.dueOn) : [m ? m[1] : null, x.dueOn ? (m ? "due " : "Due ") + sayDate(x.dueOn) : null].filter(Boolean).join(", ")) || "No due day"));
+      })));
+  }
   function businessCards() {
     const picked = S.state.reports.picked;
     if (picked && Date.now() - (S.reportsAt || 0) > 60000) {
@@ -1012,13 +1025,17 @@
     // With a report on the page, only the jobs it can't show, so nothing is counted twice.
     const list = !s ? [] : picked ? jobs.slice(0, 1).concat(jobs.slice(2, 5)) : [[s.ordersToSend, "Orders to send"]].concat(jobs);
     const r = S.reports;
+    // A Tohyee that sends the stages gets the Workshop summary, and its counts aren't said twice.
+    const shop = w && w.stages ? workshopSummary(w, week, picked ? null : s.ordersToSend) : null;
+    const counts = shop ? [] : list;
     return h("div", { class: "reports" },
+      shop,
       r && r.problem ? h("p", { class: "warn small" }, r.problem) : null,
       picked && !r ? h("p", { class: "q" }, "Getting your reports…") : null,
       r ? r.reports.map(report) : null,
-      list.length ? h("section", {}, picked ? h("h2", { class: "t rhead" }, "Jobs") : null, h("div", { class: "rgrid" }, list.map(function (x) { return count(x[0], x[1]); }))) : null,
+      counts.length ? h("section", {}, picked ? h("h2", { class: "t rhead" }, "Jobs") : null, h("div", { class: "rgrid" }, counts.map(function (x) { return count(x[0], x[1]); }))) : null,
       !picked && !s ? h("p", {}, "Nothing to show yet.") : null,
-      h("p", { class: "small q" }, "From Tohyee." + (r && r.hidden ? " Dollar amounts are left out here." : !picked ? " Counts only, never customers or money." : "")));
+      h("p", { class: "small q" }, "From Tohyee." + (r && r.hidden ? " Dollar amounts are left out here." : !picked ? " Never customers or money." : "")));
   }
   function report(r) {
     const some = r.tiles.length;

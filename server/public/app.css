@@ -186,6 +186,7 @@ label.f>span{display:block;margin-bottom:.3rem}
 .rgrid .card>*+*{margin-top:.3rem}
 .rhead{font-size:1.5rem;margin-bottom:.15rem}.rwhen{margin-bottom:.6rem}
 .rgrid+p{margin-top:.5rem}
+.wnext{font-size:1.2rem;margin:1rem 0 .5rem}.wmark{border-left:.4rem solid var(--dot);background:var(--tint)}
 .rcols{display:flex;align-items:flex-end;padding-top:.6rem}
 .rcols>div{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center;overflow:hidden}
 .rcols i{display:block;width:62%;min-height:3px;background:var(--dark);border-radius:.4rem .4rem 0 0;margin:.2rem 0}
