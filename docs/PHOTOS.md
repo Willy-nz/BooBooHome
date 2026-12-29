@@ -18,3 +18,5 @@ The owner's choice (28 Dec 2026): all the family's photos on their server, not e
 - **To look at:** smaller pictures are made once (`src/previews.js`) and kept in `data/previews`, without where the photo was taken. "Save" gives the original.
 
 Not tried: a real iPhone's photo picker (it may turn HEIC into JPEG and leave out the moving part of a Live Photo), and folders with tens of thousands of photos on a slow drive.
+
+**Videos on the frame** aren't built yet. First, the kitchen screen's Server page has "Can this screen play videos?" (0.9.1): three made-up clips in `public/try` (H.264 720p, H.264 1080p, HEVC 1080p, no sound) with how smoothly each played. What the real frame says decides how the server makes its copies. Take the button and clips out once that's done.

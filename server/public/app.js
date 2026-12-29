@@ -867,6 +867,55 @@
   }
   function currentPhoto() { const p = pictures(); return p.length ? "/photos/" + p[slide % p.length] + ".jpg" : null; }
 
+  /* Can this screen play video? Three made-up clips, each played twice, counting the pictures that were really drawn. */
+  function tryClip(video, src) {
+    return new Promise(function (resolve) {
+      let started = 0;
+      let slow = null;
+      const finish = function (result) { clearTimeout(slow); video.onplaying = null; video.onerror = null; resolve(result); };
+      const counts = function () { const q = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null; return q ? q.totalVideoFrames - q.droppedVideoFrames : null; };
+      slow = setTimeout(function () { finish({ words: "didn't start" }); }, 15000);
+      video.onerror = function () { finish({ words: "can't be played" }); };
+      video.onplaying = function () {
+        if (started) return;
+        started = Date.now();
+        const before = counts();
+        clearTimeout(slow);
+        slow = setTimeout(function () {
+          const after = counts();
+          // Sound could play with no picture, so a clip with no size didn't work.
+          if (!video.videoWidth) return finish({ words: "can't be played" });
+          if (before === null) return finish({ words: "played, but this screen can't say how smoothly" });
+          const rate = Math.round((after - before) / ((Date.now() - started) / 1000));
+          finish({ words: (rate >= 27 ? "smooth" : rate >= 20 ? "a little jerky" : "jerky") + " (" + rate + " of 30 pictures a second)" });
+        }, 8000);
+      };
+      video.src = src;
+      const playing = video.play();
+      if (playing) playing.catch(function () { /* onerror or the time limit says so */ });
+    });
+  }
+  async function tryVideos() {
+    const clips = [["small", "Smaller copy"], ["full", "Full-size copy"], ["phone", "iPhone format, not converted"]];
+    const video = h("video", { playsinline: true });
+    video.muted = true;
+    video.loop = true;
+    const says = h("p", {});
+    const page = h("div", { class: "trying" }, video, says);
+    closeSheet();
+    over.appendChild(page);
+    const results = [];
+    for (let i = 0; i < clips.length; i += 1) {
+      says.textContent = i + 1 + " of " + clips.length + ": " + clips[i][1];
+      const r = await tryClip(video, "/try/" + clips[i][0] + ".mp4");
+      results.push(h("p", {}, h("b", {}, clips[i][1] + ": "), r.words));
+    }
+    video.removeAttribute("src");
+    video.load();
+    if (page.parentNode !== over) return; // something else came up over it
+    sheet("Videos on this screen", results, h("p", { class: "q" }, "Did they look smooth to you? Take a photo of this page to keep it."), button("btn wide", "Done", closeSheet));
+  }
+
   const kitchen = {
     photo: function () {
       const wide = window.innerWidth > window.innerHeight;
@@ -924,7 +973,11 @@
       if (cols.length > 6) table.style.minWidth = 5 + cols.length * 8.5 + "rem";
       return kpage(weekWord(S.start), h("div", { class: "wk" }, table), [button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })]);
     },
-    server: function () { return kpage("Server", serverBody(), null); },
+    server: function () {
+      const body = serverBody();
+      if (S.state.screen && V.now) body.appendChild(h("section", { class: "card row full" }, h("div", { class: "grow" }, bigger("Can this screen play videos?", 1.4), h("p", { class: "q" }, "Plays three short, grainy test clips with no sound. Takes half a minute.")), button("btn", "Try it", doing(tryVideos))));
+      return kpage("Server", body, null);
+    },
     music: function () { return kpage("Music", musicBody(), null); },
     business: function () { return kpage(businessName(), businessCards(), null); },
   };
