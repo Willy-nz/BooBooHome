@@ -104,3 +104,14 @@ test("data from the first release opens, with a copy kept from before the change
   assert.ok(fs.existsSync(path.join(dir, "backups", "booboohome-before-update-from-1.db")));
   store.close();
 });
+
+test("the clips for trying video on the kitchen screen are sent as video, and are all there", async (t) => {
+  const s = await start(t);
+  const js = fs.readFileSync(path.join(__dirname, "..", "public", "app.js"), "utf8");
+  for (const name of ["small", "full", "phone"]) {
+    assert.ok(js.includes(`["${name}", "`));
+    const r = await s.browser("home").call("GET", `/try/${name}.mp4`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers["content-type"], "video/mp4");
+  }
+});
