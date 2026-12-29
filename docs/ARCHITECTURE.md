@@ -18,6 +18,10 @@ Server page (0.6.0, `src/monitor.js`): looks every minute, and every few seconds
 
 Photos (0.7.0): ordinary files in Work, Personal and Frame folders on a drive the owner picks. See `docs/PHOTOS.md`.
 
+Home (`src/layout.js`, `src/lists.js`, `src/meals.js`): one `GET /api/home` gives the lists, meals, plan and layout, and any change sends "home" to every open page. The page packs widgets into rows of 6 columns (12 when wide) and shortens the lists until it all fits. Groceries don't double up; things that repeat move to their next day when ticked. Recipes are read from a page's own schema.org description. The server only opens public https addresses for that: the name is looked up once, private addresses are refused, and that same address is used.
+
+Eufy cameras (`src/cameras.js`): through `@mega-yfue/eufy-sdk`, loaded only when linked. The login and its session are sealed with `secret.key`, and it has its own device identity so it doesn't sign phones out. Pictures are the ones cameras send when they see something, kept one per camera, so showing them wakes nothing. Live video is fragmented MP4 passed straight from the camera to a `MediaSource` in the page; it starts when someone opens it, stops when they close it or after 15 minutes, and is never saved. Serial numbers stay on the server.
+
 Heat pumps (`src/heat.js`, `src/tapo.js`): BooBooHome speaks to a Tapo H110 on the home network (KLAP), not through Home Assistant or Tapo's cloud. Only a hash of the login is kept, sealed with `secret.key`. Infrared is one way, so the state shown is what was last sent; every message holds the whole state, so sending one again is safe. Following the weather runs once a minute on the server, with a 2 degree gap and 20 minutes between switches. A change by hand, here or in the Tapo app, is left alone until the next day's start; one made with the heat pump's own remote can't be seen. If the weather can't be fetched it uses the last forecast for up to 12 hours, then starts nothing, and what it turned on still goes off at the end time.
 
 Not built yet: Home Assistant connection, cameras, meals, lists, goals, profiles' details.

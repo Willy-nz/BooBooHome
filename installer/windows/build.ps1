@@ -1,4 +1,4 @@
-# Builds dist\windows\BooBooHomeSetup-<version>.exe. Runs on Windows (GitHub's windows-latest), with Node.js 22 and the .NET SDK.
+# Builds dist\windows\BooBooHomeSetup-<version>.exe. Runs on Windows (GitHub's windows-latest), with Node.js 24 and the .NET SDK.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $WinSwUrl = 'https://github.com/winsw/winsw/releases/download/v2.12.0/WinSW-x64.exe'

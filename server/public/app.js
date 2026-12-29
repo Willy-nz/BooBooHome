@@ -211,7 +211,15 @@
         await loadReports();
         if (S.page !== "business") return;
       }
-      else if (e.data === "heat") {
+      else if (e.data === "cameras") {
+        await loadCameras();
+        drawCameras();
+        return;
+      } else if (e.data.slice(0, 5) === "bell ") {
+        // The doorbell: the kitchen screen shows who it is.
+        if (atScreen() && !C.player) { await loadCameras(); const at = C.now && C.now.cameras.filter(function (c) { return c.id === e.data.slice(5); })[0]; if (at) watchCamera(at, true); }
+        return;
+      } else if (e.data === "heat") {
         if ((S.page !== "heat" && S.page !== "home") || over.firstChild) { T.at = 0; return; }
         await loadHeat();
         return;
@@ -272,6 +280,7 @@
     draw();
     if (page === "server") loadMonitor();
     if (page === "heat") loadHeat();
+    if (page === "cameras") loadCameras().then(drawCameras);
     if (page === "music") { loadNow().then(function () { drawMusic(); }); loadPicks(); loadList(); }
   }
 
@@ -665,6 +674,9 @@
   function plexMusic() { const p = S.state.music.plex; return p.linked && p.music !== false; }
   async function loadPicks() {
     try { M.picks = await api("GET", "/api/music/picks"); } catch (e) { note(e); M.picks = M.picks || { items: [], problem: e.message }; }
+    // With no favourites saved, start on the albums instead of an empty page.
+    if (!M.begun && M.tab === "picks" && plexMusic() && !M.picks.items.length) { M.tab = "albums"; loadList(); }
+    M.begun = true;
     drawMusic();
   }
   function pickTiles(list) {
@@ -934,6 +946,120 @@
     }).catch(function (e) { found.textContent = e.message; });
   }
 
+  /* ---- The Eufy cameras ---- */
+  const C = { now: null, at: 0, player: null };
+  async function loadCameras() { C.at = Date.now(); try { C.now = await api("GET", "/api/cameras"); } catch (e) { note(e); } }
+  function camerasOn() { return S.state.cameras.linked; }
+  function drawCameras() { if ((S.page === "cameras" || S.page === "home") && !over.firstChild) draw(); }
+  function seenWords(at) {
+    const d = now();
+    const then = new Date(d.getTime() - (Date.now() - at));
+    const days = between(then.getFullYear() + "-" + pad(then.getMonth() + 1) + "-" + pad(then.getDate()), today());
+    return (days === 0 ? "" : days === 1 ? "yesterday " : DAYS[then.getDay()] + " ") + clockTime(then) + (then.getHours() < 12 ? " am" : " pm");
+  }
+  function cameraTile(c, small) {
+    return button("cam", [h("span", { class: "campic" }, c.picture ? h("img", { src: "/api/cameras/" + c.id + "/picture?v=" + c.picture, alt: "" }) : h("span", { class: "q small" }, small ? "" : "A picture comes when it next sees something"), h("i", { class: "camplay", "aria-hidden": "true" }, "▶")),
+      h("span", { class: "row" }, h("b", { class: "grow one" }, c.name), c.battery !== null && !small ? h("span", { class: "q small" }, c.battery + "%") : null), h("span", { class: "q small one" }, c.seen ? c.seen.what + ", " + seenWords(c.seen.at) : "Nothing seen yet")], function () { watchCamera(c); }, { "aria-label": "Watch " + c.name });
+  }
+  function camerasBody() {
+    if (!C.now) { if (Date.now() - C.at > 5000) loadCameras().then(drawCameras); return h("p", { class: "q" }, "Loading…"); }
+    return h("div", { class: "col fills" }, C.now.problem ? h("p", { class: "warn" }, C.now.problem) : null, h("div", { class: "cams n" + Math.min(C.now.cameras.length, 3) }, C.now.cameras.map(function (c) { return cameraTile(c); })),
+      C.now.cameras.length ? h("p", { class: "small q" }, "Tap one to watch live. The pictures are from the last time each one saw something, so the batteries aren't used up.") : null);
+  }
+  function camerasWidget(size) {
+    if (!C.now) { if (Date.now() - C.at > 5000) loadCameras().then(drawCameras); return wcard("Cameras", null, h("p", { class: "q" }, "Loading…")); }
+    const n = size === 6 ? 4 : size === 3 ? 2 : 1;
+    // The ones that saw something last come first.
+    const list = C.now.cameras.slice().sort(function (a, b) { return (b.seen ? b.seen.at : 0) - (a.seen ? a.seen.at : 0); }).slice(0, n);
+    return wcard("Cameras", C.now.cameras.length > n ? more("All " + C.now.cameras.length, function () { go("cameras"); }) : null, list.length ? h("div", { class: "cams small n" + (atScreen() ? list.length : Math.min(2, list.length)) }, list.map(function (c) { return cameraTile(c, true); })) : h("p", { class: "q" }, C.now.problem || "No cameras yet."));
+  }
+  /** One camera, live, over everything else. It stops the moment it's closed. */
+  function watchCamera(c, ring) {
+    if (C.player) C.player.stop();
+    closeSheet();
+    const video = h("video", { muted: true, autoplay: true, playsinline: true, "aria-label": c.name + ", live" });
+    video.muted = true;
+    const said = h("p", { class: "camsaid", role: "status" }, "Waking the camera…");
+    const sound = button("btn2", "Sound on", function () { video.muted = !video.muted; sound.textContent = video.muted ? "Sound on" : "Sound off"; });
+    const retry = button("btn", "Try again", function () { begin(); });
+    const close = function () { if (C.player) C.player.stop(); C.player = null; document.removeEventListener("keydown", esc); if (box.parentNode) box.parentNode.removeChild(box); };
+    const esc = function (e) { if (e.key === "Escape") close(); };
+    const box = h("div", { class: "camwatch", role: "dialog", "aria-label": c.name }, c.picture ? h("img", { class: "camwas", src: "/api/cameras/" + c.id + "/picture?v=" + c.picture, alt: "" }) : null, video, said,
+      h("div", { class: "camtop row" }, h("div", { class: "grow" }, ring ? h("p", {}, "Someone's at the door") : null, bigger(c.name, 1.6)), sound, button("btn", "Close", close)), h("div", { class: "camtry" }, retry));
+    const begin = function () {
+      if (C.player) C.player.stop();
+      retry.hidden = true;
+      said.textContent = "Waking the camera…";
+      said.hidden = false;
+      C.player = playCamera(video, "/api/cameras/" + c.id + "/live", function () { said.hidden = true; box.classList.add("going"); }, function (words) { said.textContent = words; said.hidden = false; retry.hidden = false; });
+    };
+    document.body.appendChild(box);
+    document.addEventListener("keydown", esc);
+    begin();
+  }
+  /** Plays video as it arrives, staying close to now. going: once it's showing; done: with words, when it ends. */
+  function playCamera(video, address, going, done) {
+    const Source = window.ManagedMediaSource || window.MediaSource;
+    let stopped = false;
+    let url = "";
+    const cancel = window.AbortController ? new AbortController() : null;
+    const stop = function () { stopped = true; if (cancel) cancel.abort(); try { video.removeAttribute("src"); video.load(); } catch (e) { /* already gone */ } if (url) URL.revokeObjectURL(url); };
+    const end = function (words) { if (!stopped) { stop(); done(words); } };
+    if (!Source || !cancel) { setTimeout(function () { end("Live video needs a newer phone or browser. The last picture still shows."); }, 0); return { stop: stop }; }
+    fetch(address, { credentials: "same-origin", signal: cancel.signal }).then(async function (r) {
+      if (!r.ok) return end((await r.json().catch(function () { return {}; })).error || "That camera didn't answer.");
+      const type = r.headers.get("content-type");
+      if (!Source.isTypeSupported(type)) return end(/hvc1/.test(type) ? "This screen can't play this camera's kind of video (H.265). Try it on a phone." : "This screen can't play this camera's kind of video.");
+      const source = new Source();
+      if (window.ManagedMediaSource) video.disableRemotePlayback = true;
+      url = URL.createObjectURL(source);
+      video.src = url;
+      await new Promise(function (ok) { source.addEventListener("sourceopen", ok, { once: true }); });
+      if (stopped) return;
+      const buffer = source.addSourceBuffer(type);
+      const settle = function () { return new Promise(function (ok, no) { const yes = function () { buffer.removeEventListener("updateend", yes); buffer.removeEventListener("error", bad); ok(); }; const bad = function () { buffer.removeEventListener("updateend", yes); buffer.removeEventListener("error", bad); no(new Error("video")); }; buffer.addEventListener("updateend", yes); buffer.addEventListener("error", bad); }); };
+      const reader = r.body.getReader();
+      let shown = false;
+      for (;;) {
+        const part = await reader.read();
+        if (stopped) return;
+        if (part.done) break;
+        buffer.appendBuffer(part.value);
+        await settle();
+        if (stopped) return;
+        if (buffer.buffered.length) {
+          const last = buffer.buffered.length - 1;
+          const newest = buffer.buffered.end(last);
+          if (video.currentTime < buffer.buffered.start(last) || newest - video.currentTime > 8) video.currentTime = Math.max(buffer.buffered.start(last), newest - 1);
+          if (!shown) { shown = true; const p = video.play(); if (p) p.catch(function () { /* it's muted, so this is only while it's being closed */ }); going(); }
+          if (newest - buffer.buffered.start(0) > 60) { buffer.remove(0, newest - 30); await settle(); }
+        }
+      }
+      end("It's stopped, to save the camera's battery.");
+    }).catch(function () { end("The video stopped. Try again."); });
+    return { stop: stop };
+  }
+  function eufySheet() {
+    if (camerasOn()) {
+      const box = h("div", { class: "col" }, h("p", { class: "q" }, "Loading…"));
+      sheet("Eufy cameras", box);
+      loadCameras().then(function () { clear(box); put(box, [C.now.problem ? h("p", { class: "warn" }, C.now.problem) : h("p", {}, plural(C.now.cameras.length, "camera") + " linked: " + andList(C.now.cameras.map(function (c) { return c.name; })) + "."), button("btn2 wide", "Sign in again", form), button("btn2 wide", "Unlink", confirming("Tap again to unlink", async function () { await api("DELETE", "/api/cameras/link"); C.now = null; closeSheet(); }))]); });
+      return;
+    }
+    form();
+    function form() {
+      const email = h("input", { type: "email", maxlength: 200, required: true, autocomplete: "off" });
+      const password = h("input", { type: "password", maxlength: 200, required: true, autocomplete: "off" });
+      sheet("Eufy cameras", h("p", {}, "Best with a second Eufy account just for this:"), h("ol", { class: "steps" }, h("li", {}, "In the Eufy app, share your home with another email of yours, and accept it there."), h("li", {}, "Sign in here with that one.")), h("form", { class: "col", onsubmit: doing(async function () { next(await api("POST", "/api/cameras/link", { email: email.value, password: password.value, country: "NZ" })); }) }, field("Eufy email", email), field("Eufy password", password), h("button", { type: "submit", class: "btn wide" }, "Link the cameras")), h("p", { class: "small q" }, "It's kept locked on your server and only sent to Eufy. This isn't an official Eufy feature, so Eufy can change things and break it."));
+    }
+    function next(r) {
+      if (r.linked) { C.now = null; loadCameras(); closeSheet(); toast(r.problem || plural(r.cameras, "camera") + " linked. To see them on Home, tap Change there."); return; }
+      const answer = h("input", { type: "text", maxlength: 20, required: true, autocomplete: "one-time-code", inputmode: r.captcha ? "text" : "numeric" });
+      sheet("Eufy cameras", h("form", { class: "col", onsubmit: doing(async function () { next(await api("POST", "/api/cameras/answer", { kind: r.captcha ? "captcha" : "code", answer: answer.value })); }) }, r.captcha ? [r.wrong ? h("p", { class: "warn" }, "Not quite. Here's a new one.") : null, h("img", { src: r.captcha, alt: "Letters to copy", class: "captcha" }), field("Type the letters you see", answer)] : field("Eufy sent a code by " + r.how, answer), h("button", { type: "submit", class: "btn wide" }, "Carry on")));
+      answer.focus();
+    }
+  }
+
   /* ---- Home: everything at a glance. The same widgets on the kitchen screen and on phones, in the order the family put them. ---- */
   const H = { trim: 0, edit: false, tab: "todo", week: "", saving: false };
   async function loadHome() { try { S.home = await api("GET", "/api/home"); } catch (e) { note(e); } }
@@ -951,7 +1077,7 @@
   const WIDGETS = {
     weather: ["Weather and clock", weatherWidget], pack: ["What to pack", packWidget], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], todo: ["To do", todoWidget],
     groceries: ["Groceries", groceryWidget], house: ["Due around the house", houseWidget], habits: ["Habits", habitWidget], photo: ["Photos", photoWidget], music: ["Music", musicWidget],
-    heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", null],
+    heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", camerasWidget],
   };
   const widgetName = function (w) { return w === "business" ? shortName(businessName()) : WIDGETS[w][0]; };
   function widgetReady(w) {
@@ -959,6 +1085,7 @@
     if (w === "music") return musicOn();
     if (w === "heat") return S.state.heat.linked;
     if (w === "business") return hasBusiness();
+    if (w === "cameras") return camerasOn();
     return true;
   }
   function homeWidgets() { return (S.home ? S.home.layout : []).filter(function (x) { return widgetReady(x.w); }); }
@@ -1013,7 +1140,7 @@
       if (!old) return;
       const body = homeBody();
       old.parentNode.replaceChild(body, old);
-      if (body.scrollHeight <= body.clientHeight + 1) return;
+      if (body.scrollHeight <= body.clientHeight + 1 || (H.trim === 3 && body.scrollHeight < body.clientHeight * 1.12)) return;
     }
     // Too much to fit even then: it scrolls, with the lists at a useful length.
     H.trim = 1;
@@ -1489,7 +1616,7 @@
   /** The kitchen screen's page for everything that isn't used every day. */
   function kitchenMore() {
     const tile = function (name, about, act) { return button("card addtile", [h("b", {}, name), h("span", { class: "small q" }, about)], act); };
-    return kpage("More", h("div", { class: "lgrid tiles3" }, musicOn() ? tile("Music", "Play it on the Sonos", function () { go("music"); }) : null, S.state.heat.linked ? tile("Heat pumps", "On, off, and the weather", function () { go("heat"); }) : null, hasBusiness() ? tile(shortName(businessName()), "Reports and jobs", function () { go("business"); }) : null,
+    return kpage("More", h("div", { class: "lgrid tiles3" }, camerasOn() ? tile("Cameras", "See who's about", function () { go("cameras"); }) : null, musicOn() ? tile("Music", "Play it on the Sonos", function () { go("music"); }) : null, S.state.heat.linked ? tile("Heat pumps", "On, off, and the weather", function () { go("heat"); }) : null, hasBusiness() ? tile(shortName(businessName()), "Reports and jobs", function () { go("business"); }) : null,
       tile("Server", S.state.stopped && S.state.stopped.length ? S.state.stopped.join(" and ") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }), tile("Colours", "Pick how it looks", themeSheet), tile("Change Home", "Add, move and take off", function () { H.edit = true; go("home"); }),
       tile("When nobody's here", S.home && S.home.rest === "photos" ? "Shows photos full screen" : "Stays on Home", restSheet)), null);
   }
@@ -1502,7 +1629,7 @@
   function knav() {
     const alert = S.state.stopped && S.state.stopped.length;
     const items = [["home", "Home"], ["week", "Week"], ["meals", "Meals"], ["lists", "Lists"], ["photo", "Photos"], ["more", alert ? [h("i", { class: "light down" }), " More"] : "More"]];
-    const inMore = ["music", "heat", "business", "server"].indexOf(S.page) >= 0;
+    const inMore = ["cameras", "music", "heat", "business", "server"].indexOf(S.page) >= 0;
     return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (inMore && x[0] === "more") ? "page" : null }); }));
   }
   function kpage(title, body, actions, strip) {
@@ -1583,6 +1710,7 @@
     },
     server: function () { return kpage("Server", serverBody(), null); },
     music: function () { return kpage("Music", musicBody(), null); },
+    cameras: function () { return kpage("Cameras", camerasBody(), null); },
     heat: function () { return kpage("Heat pumps", heatBody(), null); },
     business: function () { return kpage(businessName(), businessCards(), null); },
   };
@@ -1713,6 +1841,7 @@
     photos: photosPage,
     server: function () { return ppage("Server", button("btn2", "Back", function () { go("more"); }), serverBody()); },
     music: function () { return ppage("Music", null, musicBody()); },
+    cameras: function () { return ppage("Cameras", button("btn2", "Back", function () { go("more"); }), camerasBody()); },
     heat: function () { return ppage("Heat pumps", button("btn2", "Back", function () { go("more"); }), heatBody()); },
     more: function () {
       const admin = S.state.me.role === "admin";
@@ -1727,7 +1856,9 @@
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
           item("Tohyee reports", s.reports.linked ? s.reports.picked + " picked" : "Show a report from Analytics", doing(reportsSheet)),
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet),
-          item("Tapo hub", s.heat.linked ? "Linked, for the heat pumps" : "Turn heat pumps on and off", hubSheet)) : null,
+          item("Tapo hub", s.heat.linked ? "Linked, for the heat pumps" : "Turn heat pumps on and off", hubSheet),
+          item("Eufy cameras", s.cameras.linked ? s.cameras.count === 1 ? "1 camera" : s.cameras.count + " cameras" : "See them here", eufySheet)) : null,
+        s.cameras.linked ? h("section", { class: "card" }, item("Cameras", "See who's about", function () { go("cameras"); })) : null,
         s.heat.linked ? h("section", { class: "card" }, item("Heat pumps", "On, off, and following the weather", function () { go("heat"); })) : null,
         musicOn() ? h("section", { class: "card" }, item("Music", "Play it on your speakers", function () { go("music"); })) : null,
         hasBusiness() ? h("section", { class: "card" }, item(shortName(businessName()), s.reports.picked ? "Reports, orders and jobs" : "Orders and jobs", function () { go("business"); })) : null,

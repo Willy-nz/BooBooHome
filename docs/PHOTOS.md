@@ -13,7 +13,8 @@ The owner's choice (28 Dec 2026): all the family's photos on their server, not e
 - **Choosing where:** in the server's window, Photos. `tools.ps1` makes `BooBooHome Photos` inside the picked folder, lets only the BooBooHome service, administrators and the person who picked it open it, and writes the choice in `%ProgramData%\BooBooHome\choices`, which the service can read but not change. Picking another place copies everything there, checks each file, then switches. The old folder is left for the owner to delete.
 - **The folders are what's true** (`src/library.js`). The database only remembers what's in them, and looks again every five minutes, so photos copied in, moved or deleted with Windows are noticed. `.booboohome-photos` marks the right drive: without it nothing is taken for deleted.
 - **From phones:** pieces of 2 MB, so a cut-off send carries on. New ones go in a folder for the month they were taken. The same photo is kept once in each folder.
-- **Never lost:** BooBooHome never writes over a photo and never deletes one from Personal or Work. Taking one off the frame first makes sure there's another copy.
+- **Never lost:** BooBooHome never writes over a photo. It only deletes one from Personal or Work when a parent login set as admin asks and confirms, and then it's gone for good from that place; the second copy, if there is one, keeps its own. Taking one off the frame first makes sure there's another copy.
+- **Choosing and tidying:** select many by tapping or dragging, swipe through them full screen, tidy up or pick for the frame twenty at a time (nothing happens until the end), and make albums, which are ordinary folders.
 - **Second copy:** on another drive, every night after 2 am and when it's chosen. It adds, and never deletes or overwrites.
 - **To look at:** smaller pictures are made once (`src/previews.js`) and kept in `data/previews`, without where the photo was taken. "Save" gives the original.
 

@@ -12,6 +12,7 @@ The program that runs on the Windows server and shows the family's calendar, pho
 6. **Tohyee's calendar:** in Tohyee, Shared calendar, then Screens, make a "Look and change" key. In BooBooHome, More, then Tohyee calendar, paste it in.
    **Tohyee's reports:** make and share a report in Tohyee's Analytics as usual. In BooBooHome, More, then Tohyee reports, press Link, sign in to Tohyee once, and tick what to show. It needs a Tohyee that lets other apps read reports, with its https address on. Dollar amounts stay off the kitchen screen, and off logins that aren't admins, unless an admin turns them on.
    **Heat pumps:** needs a TP-Link Tapo H110 infrared hub in the same room as the heat pump. In the Tapo app, add the hub, add the heat pump as an air conditioner and turn it on and off once, then turn on Me, Third-Party Services, Third-Party Compatibility. In BooBooHome, More, then Tapo hub, and sign in with the Tapo login. Each heat pump can follow the weather: how cold or hot it is outside, what to heat or cool to, and between which times.
+   **Eufy cameras:** best with a second Eufy account that the home is shared with, so your own phones are left alone. In BooBooHome, More, then Eufy cameras, and sign in with it. Eufy may ask for letters from a picture or a code it emails.
 
 **To update:** press **Update now**, either in the server's window (Updates) on the kitchen screen's Home page when there's a new version, or on your phone under More, then About the server (admin logins only). It backs up first, is away for a minute or two, and puts the old version back if the new one doesn't start. Running a newer installer over the top works too. (Version 0.2.0 has no button: run the installer once to get past it.)
 
@@ -22,13 +23,13 @@ BooBooHome starts with the computer. Its icon sits by the clock once someone sig
 ## Good to know
 
 - **Two addresses.** Port 8099 answers only on the server itself; Tailscale passes phones to it over https, on its own port 8443, so Tohyee's address (443) is untouched. Port 8098 is for the kitchen screen: home network only, plain http, and nobody can sign in through it. If turning Tohyee's phone access off ever resets all of Tailscale's addresses, turn BooBooHome's back on from its icon.
-- **What the screen can do.** Anyone standing at it can see and change the calendar and see the photos. It can't reach logins or settings. Unlink it under More, then Kitchen screen.
+- **What the screen can do.** Anyone standing at it can see and change the calendar, lists and meals, see the frame's photos, and watch any cameras that are linked. It can't reach logins or settings. Unlink it under More, then Kitchen screen.
 - **Give the server a fixed address** in the router (a DHCP reservation), or the screen loses it when the address changes.
 - **Updates come from this repository's releases.** The server checks each download is complete and matches the release, but it trusts whatever is released here. So anyone who got into the GitHub account could send it a bad update: keep two-step sign-in on for that account.
 - **If a set-up or update goes wrong,** the details are in `%ProgramData%\BooBooHome\setup-logs`.
 - **Locked out?** Backup codes work in place of the 6-digit code. Or, at the server, open the window from the icon by the clock, then Settings, then **I'm locked out**.
 - **Data** is in `%ProgramData%\BooBooHome\data`, which only administrators and the service can open. The database is copied to `data\backups` every day and kept for 14 days. That copy is on the same disk and leaves out photos, so keep the originals, and copy the whole `data` folder somewhere else now and then. `secret.key` is part of it: without it the saved Tohyee key and the authenticator links can't be read.
-- **What leaves the house:** the town's position goes to Open-Meteo for the weather (rounded to about a kilometre), and the server asks GitHub every six hours whether there's a new version. Nothing else does. Phone traffic goes through Tailscale, encrypted to the server.
+- **What leaves the house:** the town's position goes to Open-Meteo for the weather (rounded to about a kilometre), and the server asks GitHub every six hours whether there's a new version. A recipe link you paste is opened by the server, once. With Eufy cameras linked, the server signs in to Eufy, and Eufy and Google (which carries its alerts) see that, as they do with the Eufy app. Nothing else does. Phone traffic goes through Tailscale, encrypted to the server.
 
 ## Not checked yet
 
@@ -36,6 +37,7 @@ BooBooHome starts with the computer. Its icon sits by the clock once someone sig
 - A real Tailscale: the build machine doesn't have one. The commands follow the ones Tohyee uses.
 - A real Tohyee: the link is tested against a stand-in written from Tohyee's code.
 - A real Tapo hub: the link is tested against a stand-in that python-kasa, the library most people use for Tapo devices, accepts. Some Tapo firmware is reported to refuse other apps even with Third-Party Compatibility on.
+- Real Eufy cameras: sign-in, pictures, live video and the doorbell are tested against a stand-in shaped like the library. The library is unofficial, and Eufy can change things and break it. Live video on the photo frame depends on the camera: its browser may not play H.265.
 
 ## Working on it
 
@@ -46,4 +48,4 @@ npm test
 npm start     # http://localhost:8099; the first-login link is written to server/data/setup-link.txt
 ```
 
-Node.js 22.13 or later. One dependency at run time (QR codes). `public/app.js` keeps to ES2017 and the CSS avoids flex `gap` and `inset`, because the photo frame's browser may be old; a test checks this. To release, change the version in `server/package.json` and `server/package-lock.json`: once the build on `main` has installed and tested it on Windows, it's released.
+Node.js 24.5 or later (the Eufy library needs it; the installer brings its own). `public/app.js` keeps to ES2017 and the CSS avoids flex `gap` and `inset`, because the photo frame's browser may be old; a test checks this. To release, change the version in `server/package.json` and `server/package-lock.json`: once the build on `main` has installed and tested it on Windows, it's released.

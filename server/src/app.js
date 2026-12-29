@@ -16,6 +16,7 @@ const { makeLibrary } = require("./library");
 const { makeUpdates } = require("./updates");
 const { makeMusic } = require("./music");
 const { makeMonitor } = require("./monitor");
+const { makeCameras } = require("./cameras");
 const { makeHeat } = require("./heat");
 const { makeLists } = require("./lists");
 const { makeMeals } = require("./meals");
@@ -58,7 +59,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs, fetchPage }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs, fetchPage, cameraOptions }) {
   const auth = makeAuth(store);
   const startedAt = Date.now();
   const live = new Set();
@@ -77,6 +78,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const lists = makeLists(store);
   const meals = makeMeals(store, { lists, fetchPage });
   const heat = makeHeat(store, { fetch, find: findHubs, onChange: () => tell("heat") });
+  const cameras = makeCameras(store, { ...cameraOptions, onChange: () => tell("cameras"), onBell: (id) => tell(`bell ${id}`) });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
   const pairing = new Map(); // secret hash -> { code, until, token }
@@ -113,8 +115,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], screens: c.user.role === "admin" ? store.get("select count(*) as n from screens").n : 0, library: library.summary() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), cameras: cameras.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], screens: c.user.role === "admin" ? store.get("select count(*) as n from screens").n : 0, library: library.summary() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), cameras: cameras.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
 
@@ -298,6 +300,21 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
 
     /* Home: its widgets, to-dos, things due, groceries, habits and meals. All of it is for the whole family, from phones and the kitchen screen. */
+    /* The Eufy cameras */
+    "GET /api/cameras": ["family", () => cameras.all()],
+    "POST /api/cameras/link": ["admin", async (c) => {
+      if (!linkLimit.take(`eufy ${c.user.id}`)) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
+      const answer = await cameras.link(c.body);
+      if (answer.linked) tell("state");
+      return answer;
+    }],
+    "POST /api/cameras/answer": ["admin", async (c) => {
+      const answer = await cameras.answer(c.body);
+      if (answer.linked) tell("state");
+      return answer;
+    }],
+    "DELETE /api/cameras/link": ["admin", async () => { const answer = await cameras.unlink(); tell("state"); return answer; }],
+
     "GET /api/home": ["family", () => ({ ...lists.all(), ...meals.all(), layout: store.setting("home_layout", FIRST_LAYOUT), rest: store.setting("home_rest", "home") })],
     "PUT /api/home/layout": ["family", (c) => { store.setSetting("home_layout", readLayout(c.body.layout)); return homeChanged(); }],
     "PUT /api/home/rest": ["house", (c) => { store.setSetting("home_rest", oneOf(c.body.rest, "What it shows", ["home", "photos"])); return homeChanged(); }],
@@ -639,6 +656,14 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }
+        const camera = reading && /^\/api\/cameras\/([0-9a-f]{12})\/(picture|live)$/.exec(url.pathname);
+        if (camera) {
+          allow("family");
+          if (camera[2] === "live") return request.method === "HEAD" ? json(405, { error: "BooBooHome doesn't have that." }) : await cameras.live(camera[1], response);
+          const body = await cameras.picture(camera[1]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=86400" });
+          return response.end(request.method === "HEAD" ? undefined : body);
+        }
         const kept = reading && /^\/library\/([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original)$/.exec(url.pathname);
         if (kept) {
           allow("signed");
@@ -725,6 +750,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     reports,
     weather,
     heat,
+    cameras,
     updates,
     monitor,
     library,
@@ -735,6 +761,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       timers.forEach(clearInterval);
       monitor.close();
       library.close();
+      cameras.close();
       dropClients(() => true);
     },
   };

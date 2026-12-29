@@ -83,6 +83,8 @@ test("the pages keep to what an older photo frame's browser understands", () => 
   acorn.parse(fs.readFileSync(path.join(dir, "app.js"), "utf8"), { ecmaVersion: 2017 });
   const js = fs.readFileSync(path.join(dir, "app.js"), "utf8");
   assert.doesNotMatch(js, /replaceChildren|\.flat\(|\.at\(|innerHTML|structuredClone|replaceAll/);
+  const names = [...js.matchAll(/^  (?:async )?function (\w+)/gm)].map((m) => m[1]);
+  assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], "two functions share a name, so the second would quietly win");
   const css = fs.readFileSync(path.join(dir, "app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /[;{]gap:|[;{]inset:|:has\(|@container|aspect-ratio/);
 });
