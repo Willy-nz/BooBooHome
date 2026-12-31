@@ -96,6 +96,12 @@ const MIGRATIONS = [
   `,
   // When the AI said it had finished with a photo. It goes a day later.
   `alter table kitchen_photos add column looked_at integer;`,
+  // The first look through, done by this server and nothing else (library.js). "look" is a small fingerprint of how a photo looks, for
+  // finding look-alikes ("" when it couldn't be read). "live" is 1 when a video is the moving part of a Live Photo whose still is beside it.
+  `
+  alter table library add column look text;
+  alter table library add column live integer;
+  `,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */

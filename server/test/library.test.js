@@ -365,6 +365,50 @@ test("tidying up goes 20 at a time and remembers what's been done", async (t) =>
   assert.deepEqual((await x.b.get("/api/library?folder=personal&only=frame")).data.items.map((i) => i.id), ids.slice(1, 2));
 });
 
+test("the server finds photos that look alike by itself, and stops asking once they're kept", async (t) => {
+  const x = await house(t);
+  const scene = (shift) => sharp({ create: { width: 320, height: 240, channels: 3, background: "#d8d2c4" } })
+    .composite([{ input: { create: { width: 90, height: 150, channels: 3, background: "#30506a" } }, left: 40 + shift, top: 50 }, { input: { create: { width: 60, height: 60, channels: 3, background: "#c0483a" } }, left: 210, top: 30 }]).jpeg().toBuffer();
+  const far = await sharp({ create: { width: 320, height: 240, channels: 3, background: "#203020" } }).composite([{ input: { create: { width: 300, height: 40, channels: 3, background: "#f0e060" } }, left: 10, top: 180 }]).jpeg().toBuffer();
+  const first = (await x.send(await scene(0), { name: "IMG_1.jpg", taken: Date.UTC(2025, 5, 1, 10, 0, 0) })).data.id;
+  const second = (await x.send(await sharp(await scene(3)).jpeg({ quality: 55 }).toBuffer(), { name: "IMG_2.jpg", taken: Date.UTC(2025, 5, 1, 10, 0, 20) })).data.id;
+  await x.send(far, { name: "IMG_3.jpg", taken: Date.UTC(2025, 5, 1, 10, 0, 40) });
+  const again = (await x.send(await sharp(await scene(0)).jpeg({ quality: 70 }).toBuffer(), { name: "saved again.jpg", taken: Date.UTC(2025, 8, 9) })).data.id;
+  assert.equal((await x.b.get("/api/library/shape?folder=personal")).status, 200);
+  await x.app.library.settled();
+  const shape = (await x.b.get("/api/library/shape?folder=personal")).data;
+  assert.deepEqual([shape.alike, shape.looking], [1, 0]);
+  const found = (await x.b.get("/api/library/alike?folder=personal")).data;
+  assert.deepEqual(found.sets.map((set) => set.map((i) => i.id)), [[first, second, again]], "the different one isn't in it");
+  assert.ok(found.sets[0][0].bytes > 0);
+  assert.equal((await x.b.get("/api/library/alike?folder=work")).data.sets.length, 0);
+  await x.b.post("/api/library/many", { do: "delete", ids: [second] });
+  await x.b.post("/api/library/many", { do: "keep", ids: [first, again] });
+  assert.equal((await x.b.get("/api/library/shape?folder=personal")).data.alike, 0);
+});
+
+test("a Live Photo's moving part can be deleted, and only that", async (t) => {
+  const x = await house(t);
+  const dir = path.join(x.main, "Personal", "2025-06");
+  fs.mkdirSync(dir, { recursive: true });
+  const moving = Buffer.concat([crypto.randomBytes(3000), Buffer.from("com.apple.quicktime.content.identifier"), crypto.randomBytes(500)]);
+  fs.writeFileSync(path.join(dir, "IMG_5.HEIC"), heic);
+  fs.writeFileSync(path.join(dir, "IMG_5.MOV"), moving);
+  fs.writeFileSync(path.join(dir, "IMG_6.MOV"), moving); // no photo beside it
+  fs.writeFileSync(path.join(dir, "IMG_7.jpg"), beach);
+  fs.writeFileSync(path.join(dir, "IMG_7.MOV"), crypto.randomBytes(4000)); // an ordinary video that happens to share a name
+  await x.app.library.look();
+  await x.app.library.settled();
+  assert.deepEqual((await x.b.get("/api/library/shape?folder=personal")).data.live, { n: 1, bytes: moving.length });
+  const member = x.browser();
+  await x.join(member, x.app.auth.makeInvite({ kind: "invite", role: "member", name: "Sam", hours: 1 }), "sam");
+  assert.equal((await member.post("/api/library/live", { folder: "personal" })).status, 403);
+  assert.deepEqual((await x.b.post("/api/library/live", { folder: "personal" })).data, { done: 1, bytes: moving.length });
+  assert.deepEqual(x.files().filter((f) => f.startsWith("Personal/")), ["Personal/2025-06/IMG_5.HEIC", "Personal/2025-06/IMG_6.MOV", "Personal/2025-06/IMG_7.MOV", "Personal/2025-06/IMG_7.jpg"]);
+  assert.deepEqual((await x.b.post("/api/library/live", { folder: "personal" })).data, { done: 0, bytes: 0 });
+  assert.equal((await x.b.get("/api/library/shape?folder=personal")).data.live.n, 0);
+});
+
 test("a phone can ask what's already here, and send into an album", async (t) => {
   const x = await house(t);
   const data = await other(3);

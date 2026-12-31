@@ -20,6 +20,19 @@ const BIGGEST = 8 * 1024 ** 3;
 const SPARE = 2 * 1024 ** 3;
 const PAGE = 90;
 const LOOK_EVERY = 5 * 60000;
+const LIVE_MARK = "com.apple.quicktime.content.identifier"; // an iPhone writes this in the moving part of a Live Photo
+const LIVE_BIGGEST = 40 * 1024 * 1024;
+const ALIKE_WITHIN = 2 * 60000;
+const ALIKE_BITS = 10;
+const BITS = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+/** How many of the 64 parts of two fingerprints differ. */
+function apart(a, b) {
+  let n = 0;
+  for (let i = 0; i < 16; i += 1) n += BITS[parseInt(a[i], 16) ^ parseInt(b[i], 16)];
+  return n;
+}
+/** A fingerprint of a picture that's nearly all one colour says nothing. */
+const plain = (look) => { const n = apart(look, "0000000000000000"); return n < 6 || n > 58; };
 
 const kindOf = (name) => (PHOTOS.has(path.extname(name).toLowerCase()) ? "photo" : VIDEOS.has(path.extname(name).toLowerCase()) ? "video" : null);
 const samePlace = (a, b) => Boolean(a && b) && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -125,6 +138,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
   let copying = null; // { done, total }
   let room = null;
   let looking = null;
+  let passing = null;
   let closed = false;
 
   const full = (at) => path.join(root(), ...at.split("/"));
@@ -177,7 +191,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
         const modified = Math.round(stat.mtimeMs);
         if (!row) fresh.push({ folder, path: at, bytes: stat.size, modified });
         else if (row.bytes !== stat.size || Math.abs(row.modified - modified) > 2100) {
-          store.run("update library set bytes = ?, modified = ?, poster = 0 where id = ?", stat.size, modified, row.id);
+          store.run("update library set bytes = ?, modified = ?, poster = 0, look = null, live = null where id = ?", stat.size, modified, row.id);
           previews.forget(row.id);
         }
       }
@@ -212,7 +226,57 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     if (place()) for (const f of store.all("select * from library where folder = 'frame' and source is null")) await keepInPersonal(f).catch((e) => console.error("Couldn't copy a frame photo to Personal:", e.message));
     if (frameChanged) onFrame();
   }
-  const lookOnce = () => (looking = looking || look().catch((e) => console.error("Looking through the photos failed:", e.message)).finally(() => (looking = null)));
+  const lookOnce = () => (looking = looking || look().catch((e) => console.error("Looking through the photos failed:", e.message)).finally(() => { looking = null; passOnce(); }));
+
+  /* ---- The first look through: Live Photos' moving parts, and photos that look alike ----
+   * All of it happens here on the server. No photo, and nothing about one, is sent anywhere (docs/PHOTOS.md). */
+  /** Videos with a photo of the same name beside them, as an iPhone's Live Photos are when copied with a computer. */
+  function livePairs(folder) {
+    const rows = store.all("select id, path, kind, bytes, live from library where folder in ('work','personal') and (? is null or folder = ?)", folder, folder);
+    const stem = (at) => at.slice(0, at.length - path.extname(at).length).toLowerCase();
+    const stills = new Map(rows.filter((r) => r.kind === "photo" && /\.(heic|heif|jpe?g)$/i.test(r.path)).map((r) => [stem(r.path), r]));
+    return rows.filter((r) => r.kind === "video" && /\.mov$/i.test(r.path) && r.bytes <= LIVE_BIGGEST && stills.has(stem(r.path))).map((video) => ({ video, still: stills.get(stem(video.path)) }));
+  }
+  const toLook = () => store.get("select count(*) as n from library where kind = 'photo' and folder <> 'frame' and look is null").n;
+  async function pass() {
+    const here = root();
+    const stop = () => closed || moving || root() !== here || !thereAt(here);
+    if (!place() || stop()) return;
+    for (const { video } of livePairs(null)) {
+      if (video.live !== null) continue;
+      const data = await fs.promises.readFile(full(video.path)).catch(() => null);
+      if (stop()) return;
+      if (data) store.run("update library set live = ? where id = ?", data.includes(LIVE_MARK) ? 1 : 0, video.id);
+    }
+    for (const row of store.all("select * from library where kind = 'photo' and folder <> 'frame' and look is null order by taken desc")) {
+      if (stop()) return;
+      const look = await previews.look(row, full(row.path)).catch(() => "");
+      if (stop()) return;
+      store.run("update library set look = ? where id = ? and modified = ?", look, row.id, row.modified);
+    }
+  }
+  function passOnce() {
+    if (closed || passing) return;
+    passing = pass().catch((e) => { if (!closed) console.error("The first look through the photos failed:", e.message); }).finally(() => (passing = null));
+  }
+  /** Sets of photos in a folder that look alike: taken within two minutes of each other, or looking just the same whenever they were taken. */
+  function alikeSets(folder) {
+    const rows = store.all("select id, taken, look, kept_at from library where folder = ? and kind = 'photo' and look is not null and look <> '' order by taken, id", folder);
+    const top = rows.map((_, i) => i);
+    const find = (i) => { while (top[i] !== i) i = top[i] = top[top[i]]; return i; };
+    const join = (a, b) => { top[find(b)] = find(a); };
+    const first = new Map();
+    rows.forEach((r, i) => {
+      for (let j = i + 1; j < rows.length && j - i <= 40 && rows[j].taken - r.taken <= ALIKE_WITHIN; j += 1) if (apart(r.look, rows[j].look) <= ALIKE_BITS) join(i, j);
+      if (plain(r.look)) return;
+      if (first.has(r.look)) join(first.get(r.look), i);
+      else first.set(r.look, i);
+    });
+    const sets = new Map();
+    rows.forEach((r, i) => { const t = find(i); sets.set(t, (sets.get(t) || []).concat(r)); });
+    // A set someone has already said to keep all of isn't asked about again.
+    return [...sets.values()].filter((set) => set.length > 1 && set.some((r) => !r.kept_at)).sort((a, b) => b[b.length - 1].taken - a[a.length - 1].taken);
+  }
 
   /** Copies a file inside the place, to a name that isn't taken, and remembers it. */
   async function copyInside(row, folder, extra) {
@@ -573,6 +637,8 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     /** The months and albums in a folder, with how many are in each, and how many haven't been sorted yet. */
     shape(folder) {
       oneOf(folder, "Which photos", ["work", "personal"]);
+      passOnce();
+      const live = livePairs(folder).filter((p) => p.video.live === 1);
       const months = new Map();
       const albums = new Map();
       let screens = 0;
@@ -588,7 +654,10 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
         if (!r.kept_at && /\.png$/i.test(r.name)) screens += 1;
         if (r.kind === "photo" && !r.f && !r.passed_at && !/\.png$/i.test(r.name)) unpicked += 1;
       }
-      return { months: [...months.values()], albums: [...albums].map(([name, n]) => ({ name, n })).sort((a, b) => a.name.localeCompare(b.name)), screens, unpicked };
+      return {
+        months: [...months.values()], albums: [...albums].map(([name, n]) => ({ name, n })).sort((a, b) => a.name.localeCompare(b.name)), screens, unpicked,
+        alike: alikeSets(folder).length, live: { n: live.length, bytes: live.reduce((n, p) => n + p.video.bytes, 0) }, looking: toLook(),
+      };
     },
     /** The next few to go through. what: a month, "screens", "any", or "frame" (choosing for the kitchen screen). */
     next(folder, what) {
@@ -599,6 +668,27 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
           ? store.all(`select ${FROM} where l.folder = ? and l.kept_at is null and l.taken >= ? and l.taken < ? order by l.taken, l.id limit 20`, folder, new Date(+what.slice(0, 4), +what.slice(5, 7) - 1, 1).getTime(), new Date(+what.slice(0, 4), +what.slice(5, 7), 1).getTime())
           : store.all(`select ${FROM} where l.folder = ? and l.kept_at is null ${oneOf(what, "What to sort", ["any", "screens"]) === "screens" ? `and ${isScreen}` : ""} order by l.taken desc, l.id desc limit 20`, folder);
       return rows.map(show);
+    },
+    /** The first few sets of look-alikes, newest first, each oldest first. */
+    alike(folder) {
+      oneOf(folder, "Which photos", ["work", "personal"]);
+      const sets = alikeSets(folder);
+      const one = (r) => show(store.get(`select ${FROM} where l.id = ?`, r.id));
+      return { sets: sets.slice(0, 20).map((set) => set.slice(0, 30).map(one)), more: Math.max(0, sets.length - 20), looking: toLook() };
+    },
+    /** Deletes the moving part of every Live Photo in a folder, for good. The photo itself is never touched, and has to be there. */
+    dropLive(folder) {
+      oneOf(folder, "Which photos", ["work", "personal"]);
+      needStill();
+      let done = 0;
+      let bytes = 0;
+      for (const { video, still } of livePairs(folder)) {
+        if (video.live !== 1 || !exists(full(still.path)) || !exists(full(video.path))) continue;
+        deleteOne(video);
+        done += 1;
+        bytes += video.bytes;
+      }
+      return { done, bytes };
     },
     /** Which of these a phone has picked are already here, by name and size. */
     have(input) {
@@ -647,7 +737,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       const s = this.status();
       return { chosen: s.chosen, counts: s.counts, problem: s.problem, low: s.low, moving: s.moving, copyProblem: s.copy ? s.copy.problem : null, hasCopy: Boolean(s.copy) };
     },
-    settled: async () => { while (looking || copying || moving) await new Promise((r) => setTimeout(r, 10)); },
+    settled: async () => { while (looking || copying || moving || passing) await new Promise((r) => setTimeout(r, 10)); },
     close() {
       closed = true;
       timers.forEach(clearInterval);

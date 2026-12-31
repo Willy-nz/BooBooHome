@@ -102,6 +102,18 @@ function makePreviews(dir) {
         throw new Problem(error.code === "ENOENT" ? 404 : 415, "BooBooHome can't show that one here, but it's safe in its folder.");
       }
     },
+    /** A small fingerprint of how a photo looks: 16 letters, nearly the same for photos that look nearly the same. */
+    async look(row, file) {
+      const small = await this.get(row, file, "s");
+      const grey = await tool()(small, { failOn: "none" }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
+      let out = "";
+      for (let y = 0; y < 8; y += 1) {
+        let byte = 0;
+        for (let x = 0; x < 8; x += 1) byte = (byte << 1) | (grey[y * 9 + x] > grey[y * 9 + x + 1] ? 1 : 0);
+        out += byte.toString(16).padStart(2, "0");
+      }
+      return out;
+    },
     /** A video's picture, made by a phone from the video itself. */
     async setPoster(id, data) {
       const out = await tool()(data, { failOn: "error", limitInputPixels: 20e6 }).flatten({ background: "#000000" }).resize(960, 960, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer().catch(() => null);

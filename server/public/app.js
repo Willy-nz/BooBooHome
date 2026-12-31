@@ -2965,9 +2965,62 @@
     sheet("Tidy up", total ? h("div", { class: "col" }, bar((total - togo) / total * 100, "Sorted"), h("p", {}, togo ? plural(total - togo, "photo") + " sorted, " + togo.toLocaleString() + " to go. Do as few as you like." : "All sorted. Nice.")) : h("p", {}, "Nothing here yet."),
       togo ? button("btn wide", "Do 20", begin("any", "Newest")) : null,
       shape.screens ? button("btn2 wide", "Screenshots first (" + shape.screens + ")", begin("screens", "Screenshots")) : null,
+      shape.alike ? button("btn2 wide", "Look-alikes (" + plural(shape.alike, "set") + ")", function () { closeSheet(); alike(folder); }) : null,
+      shape.live && shape.live.n ? button("btn2 wide", "Live Photos: free up " + fileSize(shape.live.bytes), function () { liveSheet(folder, shape.live); }) : null,
+      shape.looking ? h("p", { class: "small q" }, "Your server is still looking through " + plural(shape.looking, "photo") + " for look-alikes. It does this itself; no photo leaves it.") : null,
       left.length ? h("h2", { class: "t" }, "Or pick a month") : null,
       left.length ? h("section", { class: "card" }, left.slice(0, 60).map(function (m) { return button("link", [h("span", { class: "grow" }, monthName(m.month)), h("span", { class: "q small" }, m.left + " to go")], begin(m.month, monthName(m.month))); })) : null,
       h("p", { class: "small q" }, "This tidies the copies on your server. It can't delete from the phone itself."));
+  }
+  /** The moving parts of Live Photos, which take most of the room. The photos themselves stay. */
+  function liveSheet(folder, live) {
+    sheet("Live Photos", h("p", {}, plural(live.n, "Live Photo has", "Live Photos have") + " a short video saved beside the photo. Deleting those videos frees up " + fileSize(live.bytes) + ". The photos stay just as they are."),
+      h("p", { class: "small q" }, "The videos are deleted for good, from your server only."),
+      button("btn wide", "Delete " + plural(live.n, "short video"), doing(async function () {
+        const r = await api("POST", "/api/library/live", { folder: folder });
+        freshPhotos();
+        closeSheet();
+        toast(r.done ? plural(r.done, "short video") + " deleted. " + fileSize(r.bytes) + " freed." : "Nothing to delete.");
+        load();
+      })),
+      button("btn2 wide", "Not now", closeSheet));
+  }
+  /** Photos that look alike, a set at a time: the biggest is kept unless you say otherwise. */
+  async function alike(folder) {
+    let found;
+    try { found = await api("GET", "/api/library/alike?folder=" + folder); } catch (e) { note(e); return void toast(e.message); }
+    const sets = found.sets;
+    let at = 0, gone = 0, freed = 0;
+    const done = function () {
+      freshPhotos();
+      sheet("Look-alikes", h("p", {}, gone ? "Nice. " + plural(gone, "photo") + " deleted, " + fileSize(freed) + " freed." : sets.length ? "All looked at." : "No look-alikes just now."),
+        found.more && sets.length ? button("btn wide", "Do more", function () { closeSheet(); alike(folder); }) : null,
+        button(found.more && sets.length ? "btn2 wide" : "btn wide", "That's enough", function () { closeSheet(); load(); }));
+    };
+    const one = function () {
+      if (at >= sets.length) return done();
+      const set = sets[at];
+      const best = set.reduce(function (a, b) { return b.bytes > a.bytes ? b : a; });
+      let drop = set.filter(function (x) { return x !== best; });
+      const go = button("btn wide", "", doing(async function () {
+        const did = drop.length ? await many("delete", drop) : [];
+        const keep = set.filter(function (x) { return did.indexOf(x) < 0; });
+        if (keep.length) await many("keep", keep);
+        gone += did.length;
+        did.forEach(function (x) { freed += x.bytes; });
+        at += 1;
+        one();
+      }));
+      const label = function () { go.textContent = drop.length ? "Delete " + drop.length + ", keep " + (set.length - drop.length) : "Keep them all"; };
+      label();
+      sheet("Look-alikes", h("p", {}, "Set " + (at + 1) + " of " + sets.length + ". The ones with a ✕ get deleted for good. Tap to change."),
+        h("div", { class: "alike" }, h("div", { class: "photos" }, set.map(function (x) {
+          const c = button(x === best ? "" : "going", cellPicture(x), function () { const i = drop.indexOf(x); if (i >= 0) drop.splice(i, 1); else drop.push(x); c.className = i >= 0 ? "" : "going"; c.setAttribute("aria-pressed", String(i < 0)); label(); }, { "aria-label": x.name, "aria-pressed": String(x !== best) });
+          return c;
+        }))),
+        go, button("btn2 wide", "Skip this set", function () { at += 1; one(); }));
+    };
+    one();
   }
   function swipeFrame(folder) { swipe({ folder: folder, what: "frame", name: "For the frame", tidy: false }); }
   async function swipe(job) {

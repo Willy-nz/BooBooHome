@@ -437,6 +437,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/library/shape": ["signed", (c) => library.shape(c.query.get("folder"))],
     "GET /api/library/next": ["signed", (c) => ({ items: library.next(c.query.get("folder"), c.query.get("what")) })],
     "POST /api/library/have": ["signed", (c) => ({ have: library.have(c.body) })],
+    "GET /api/library/alike": ["signed", (c) => library.alike(c.query.get("folder"))],
+    "POST /api/library/live": ["admin", (c) => library.dropLive(c.body.folder)],
     // Deleting is for good, so it's only for admins.
     "POST /api/library/many": ["signed", (c) => {
       if (c.body.do === "delete" && c.user.role !== "admin") throw new Problem(403, "Only an admin login can delete photos.");
