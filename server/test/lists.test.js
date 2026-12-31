@@ -136,9 +136,9 @@ test("Home's arrangement is kept, checked, and the kitchen screen can use it all
   const { b: screen } = await s.linkScreen(b);
   // The kitchen screen and each phone keep their own.
   assert.deepEqual((await home(screen)).layout, FRAME_LAYOUT);
-  await screen.call("PUT", "/api/home/layout", { layout: [{ w: "week", size: 6 }] });
+  await screen.call("PUT", "/api/home/layout", { layout: [{ w: "week", size: 6 }, { w: "server", size: 2 }] });
   assert.deepEqual((await home(b)).layout, mine);
-  assert.deepEqual((await home(screen)).layout, [{ w: "week", size: 6 }]);
+  assert.deepEqual((await home(screen)).layout, [{ w: "week", size: 6 }, { w: "server", size: 2 }]);
   assert.equal((await screen.post("/api/groceries", { items: "eggs" })).status, 200);
   assert.equal((await screen.call("PUT", "/api/home/rest", { rest: "photos" })).status, 200);
   assert.equal((await home(b)).rest, "photos");

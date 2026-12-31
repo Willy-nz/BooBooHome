@@ -907,6 +907,36 @@
   }
   setInterval(function () { if (S.page === "server" && mayMonitor() && !document.hidden && Date.now() - V.at > 4500) loadMonitor(); }, 1000);
 
+  /** What's wrong on the server, in words. Nothing when all's well. */
+  function serverWrong() {
+    if (!V.now) return [];
+    const c = V.now.computer;
+    const stopped = S.state.stopped || [];
+    // Something that has never run here may not be installed, so only one that was running and stopped counts.
+    return V.now.services.filter(function (s) { return s.state === "trouble" || (s.state === "down" && stopped.indexOf(s.name) >= 0); }).map(function (s) { return s.name + ": " + s.about.toLowerCase(); })
+      .concat(V.hot > 1 ? "The computer is flat out" : [], c.memory.used / c.memory.total >= 0.95 ? "Nearly out of memory" : []);
+  }
+  function notRunning() { return V.now ? V.now.services.filter(function (s) { return s.state === "down"; }).map(function (s) { return s.name; }) : []; }
+  function serverLight() { return V.problem || !V.now || notRunning().length ? "unsure" : "up"; }
+  /** When nothing has gone wrong. One that was already off when BooBooHome started is still named, so "all good" always means all of it. */
+  function serverWord() { const off = notRunning(); return V.problem ? "can't check" : !V.now ? "checking" : off.length ? andList(off) + " not running" : "all good"; }
+  function serverWidget() {
+    const wrong = serverWrong();
+    const c = V.now && V.now.computer;
+    return wcard("Server", h("i", { class: "light " + (wrong.length ? "down" : serverLight()) }), [
+      wrong.length ? wrong.map(function (w) { return h("p", {}, h("b", {}, w)); }) : h("p", {}, serverWord().replace(/^./, function (x) { return x.toUpperCase(); })),
+      c ? h("p", { class: "small q" }, (c.cpu === null ? "" : "CPU " + c.cpu + "%, ") + "RAM " + Math.round(c.memory.used / c.memory.total * 100) + "%") : null, more("See the server", function () { go("server"); })]);
+  }
+  /** When it's on Home, a look every minute, and Home is only drawn again when something has changed for better or worse. */
+  async function watchServer() {
+    if (V.busy) return;
+    const was = JSON.stringify([Boolean(V.now), V.problem, serverWrong()]);
+    await loadMonitor();
+    V.hot = V.now && V.now.computer.cpu >= 90 ? (V.hot || 0) + 1 : 0;
+    if (S.page === "home" && !over.firstChild && !dragging && JSON.stringify([Boolean(V.now), V.problem, serverWrong()]) !== was) draw();
+  }
+  setInterval(function () { if (S.page === "home" && S.home && !H.edit && !document.hidden && Date.now() - V.at > 60000 && homeWidgets().some(function (x) { return x.w === "server"; })) watchServer(); }, 1000);
+
   /* ---- Heat pumps ---- */
   const T = { now: null, at: 0, problem: "" };
   async function loadHeat() {
@@ -1141,7 +1171,7 @@
   const WIDGETS = {
     weather: ["House and weather", function () { return houseWeatherTile(); }], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], fridge: ["Use soon", fridgeWidget], todo: ["To do", todoWidget],
     groceries: ["Groceries", groceryWidget], house: ["Due around the house", houseWidget], habits: ["Habits", habitWidget], photo: ["Photos", photoWidget], music: ["Music", musicWidget],
-    heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", camerasWidget],
+    heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", camerasWidget], server: ["Server", serverWidget],
   };
   const widgetName = function (w) { return w === "business" ? shortName(businessName()) : WIDGETS[w][0]; };
   function widgetReady(w) {
@@ -1150,6 +1180,7 @@
     if (w === "heat") return S.state.heat.linked;
     if (w === "business") return hasBusiness();
     if (w === "cameras") return camerasOn();
+    if (w === "server") return mayMonitor();
     return true;
   }
   /** Music is on Home only while something plays, and for two minutes after, so a pause can be undone. */
@@ -1186,6 +1217,10 @@
     if (w === "fridge" && !useFirst().length) return line("Use soon", "fridge", null, plus("Put something in the fridge", function () { stockAddSheet(); }));
     if (w === "house" && !openTodos("house").length) return line("Around the house", "lists", "house", plus("Add something that's due", function () { todoSheet(null, { kind: "house" }); }));
     if (w === "habits" && !S.home.habits.length) return line("Habits", "lists", "habits", plus("Add a habit", function () { habitSheet(null); }));
+    if (w === "server") {
+      const wrong = serverWrong();
+      return h("section", { class: "card slim row" + (wrong.length ? " alert" : "") }, button("grow", [h("i", { class: "light " + (wrong.length ? "down" : serverLight()) }), h("span", { class: "t" }, "Server"), wrong.length ? h("b", {}, " " + wrong.join(". ")) : h("span", { class: "q" }, " " + serverWord())], function () { go("server"); }));
+    }
     const d = dinnerDay();
     if (w === "dinner" && !planned(d, "dinner")) return h("section", { class: "card slim row" }, h("span", { class: "t grow" }, "Dinner"), button("btn2", "Pick", function () { pickMeal(d, "dinner"); }));
     return null;
@@ -1205,7 +1240,8 @@
       if (atScreen() && window.innerHeight >= window.innerWidth && !H.edit && last.className === "hrow photo" && last.childNodes.length === 1 && above && above.className === "hrow" && above.childNodes.length < 4) { above.appendChild(last.firstChild); above.className = "hrow four"; box.removeChild(last); }
       return [box];
     }
-    const lines = [];
+    // Something wrong gets a line to itself, first.
+    const lines = slim.filter(function (n) { return n.classList.contains("alert"); }).map(function (n) { slim.splice(slim.indexOf(n), 1); return h("div", { class: "hrow slims" }, n); });
     const most = slim.length === 4 ? (window.innerWidth > window.innerHeight ? 2 : 4) : 3;
     while (slim.length) lines.push(h("div", { class: "hrow slims" }, slim.splice(0, most)));
     const box = homeRows(first, all, 6, sizeOf);

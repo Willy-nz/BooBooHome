@@ -236,7 +236,7 @@ label.f>span{display:block;margin-bottom:.3rem}
 
 /* The server */
 .light{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:#4F8A5B;flex:none}
-.light.down,.light.trouble{background:#C0703A}
+.light.down,.light.trouble{background:#C0703A}.light.unsure{background:#9A94AE}.slim .light{margin-right:.6rem}
 .bar{height:.55rem;border-radius:99px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--dark)}
 .stream{border-top:1.5px solid var(--soft);padding-top:.75rem;align-items:flex-start}.stream .bar{margin-top:.4rem;height:.35rem}
 .smon{display:grid;grid-template-columns:minmax(0,1fr);grid-gap:.8rem}
@@ -430,7 +430,7 @@ select.mini{width:100%;min-width:0;border:1.5px solid var(--line);border-radius:
 .doorbox{display:flex;flex-direction:column;min-height:0;min-width:0}.doorbox .whead{flex:none;margin-bottom:.45rem}.doorbox .plus{margin:0}
 .door{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:1.4rem;border:.45rem solid var(--card);box-shadow:0 0 0 1.5px var(--line);background:linear-gradient(#F3F8FB,#E6EFF4);background-size:100% 100%;overflow:hidden;color:#23303A}
 .door-freezer{background:linear-gradient(#E3EFF8,#D2E3F0)}.door-pantry{background:linear-gradient(#F6EEE2,#EDE1CF)}
-.door-bar{background:#C9D3DB}.door-bar .shelf{margin-bottom:.35rem;border-radius:.6rem;background:linear-gradient(#EDF5FB,#D6E6F2);border-bottom:.5rem solid #F7FAFC}.door-bar .shelf:last-of-type{margin-bottom:0}.door-bar.drawn .shelf{background:none;border-color:transparent}.binno{flex:none;align-self:center;width:1.5rem;height:1.5rem;margin-right:.2rem;border-radius:50%;background:rgba(255,255,255,.85);color:#3D5468;font-size:.8rem;line-height:1.5rem;font-weight:600;text-align:center}.night .door-bar{background:#151D24}.night .door-bar .shelf{background:linear-gradient(#22313F,#1A2632);border-bottom-color:#33434F}.shelf.over{box-shadow:inset 0 0 0 3px var(--dark)}
+.door-bar{background:#DDE3E8}.door-bar .shelf{margin-bottom:.35rem;border-radius:.6rem;background:linear-gradient(#EDF5FB,#D6E6F2);border-bottom:.5rem solid #F7FAFC}.door-bar .shelf:last-of-type{margin-bottom:0}.door-bar.drawn .shelf{background:none;border-color:transparent}.binno{flex:none;align-self:center;width:1.5rem;height:1.5rem;margin-right:.2rem;border-radius:50%;background:rgba(255,255,255,.85);color:#3D5468;font-size:.8rem;line-height:1.5rem;font-weight:600;text-align:center}.night .door-bar{background:#151D24}.night .door-bar .shelf{background:linear-gradient(#22313F,#1A2632);border-bottom-color:#33434F}.shelf.over{box-shadow:inset 0 0 0 3px var(--dark)}
 .look.card{flex:none}.kitchen .look.card{padding:.3rem .5rem .3rem 1rem}.kitchen .look p{display:inline;margin-right:.6rem}.kitchen .look .btn2{min-height:2.2rem;padding-top:.2rem;padding-bottom:.2rem}.kphotos{display:flex;flex-wrap:wrap}.kphotos>div{position:relative;width:6.4rem;margin:0 .6rem .6rem 0}.kphotos img{display:block;width:6.4rem;height:6.4rem;object-fit:cover;border-radius:.7rem}.kphotos .plus{position:absolute;top:.2rem;right:.2rem;margin:0}
 .night .door{background:linear-gradient(#27333D,#1E2830);color:var(--ink)}.night .door-freezer{background:linear-gradient(#22313F,#1A2632)}.night .door-pantry{background:linear-gradient(#322C24,#28231C)}
 .door.drawn{background-size:100% 100%}
@@ -458,3 +458,8 @@ select.mini{width:100%;min-width:0;border:1.5px solid var(--line);border-radius:
 .knav button[aria-current]{background:var(--dark);color:var(--on)}
 .kitchen:not(.wide-screen) .w-week .kday .n{font-size:1.5rem}.kitchen:not(.wide-screen) .w-week .kday .n span{font-size:.95rem}.kitchen:not(.wide-screen) .w-week .ev{font-size:.95rem}.kitchen:not(.wide-screen) .w-week .ev small{font-size:.86rem}.kitchen:not(.wide-screen) .w-week .ev.long{font-size:.8rem}.kitchen:not(.wide-screen) .w-week .dinner{font-size:.95rem}.kitchen:not(.wide-screen) .w-week .dinner .small{font-size:.82rem}.kitchen:not(.wide-screen) .w-week .dueline{font-size:.88rem}
 .kitchen:not(.wide-screen) .trow{font-size:1.08rem}.kitchen:not(.wide-screen) .whead h2{font-size:1.35rem}.kitchen:not(.wide-screen) .small{font-size:.92rem}
+.slim.alert{box-shadow:inset 0 0 0 .18rem #C0703A}
+/* The bar freezer: a small white one, with four frosty drawers */
+.d-bar{padding:0 .5rem .5rem;border-radius:1.1rem;background:linear-gradient(#FFFFFF,#EEF0F2 40%,#E3E6E9);color:#23262B;box-shadow:0 .25rem .9rem rgba(40,45,60,.2)}.d-bar .whead{margin:0;padding:.3rem .3rem .3rem .6rem}.d-bar .q{color:#4B5058}.d-bar .plus{background:#E1E6EB;color:#23262B}
+.d-bar .door{border:0;border-radius:.6rem;box-shadow:inset 0 0 .5rem rgba(40,60,80,.2)}.d-bar .door:not(.drawn) .shelf{background:linear-gradient(rgba(255,255,255,.95),rgba(214,224,232,.95)) no-repeat 50% .22rem/36% .42rem,linear-gradient(#F1F6FA,#D5E1EA);border-bottom:.35rem solid #FBFCFD}
+.night .d-bar{background:linear-gradient(#5B6066,#43474D);color:#F2F2F4}.night .d-bar .q{color:#D0D2D6}.night .d-bar .door:not(.drawn) .shelf{background:linear-gradient(#2B3A47,#1E2A35);border-bottom-color:#3D4B57;color:var(--ink)}

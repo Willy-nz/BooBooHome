@@ -2,7 +2,7 @@
 const { Problem } = require("./util");
 
 /* What's on Home, in order, and how wide each one is: 2, 3 or 6 of the page's 6 columns. The page keeps out any with nothing behind them yet. */
-const WIDGETS = ["weather", "week", "dinner", "fridge", "todo", "groceries", "house", "habits", "photo", "music", "heat", "business", "ahead", "countdown", "cameras"];
+const WIDGETS = ["weather", "week", "dinner", "fridge", "todo", "groceries", "house", "habits", "photo", "music", "heat", "business", "ahead", "countdown", "cameras", "server"];
 const sized = (list) => list.map(([w, size]) => ({ w, size }));
 /* The weather is the house: its picture, the clock, the forecast and what to wear, always together. */
 /* The kitchen screen starts with what's for everyone, and each phone with what's useful to one person. Each keeps its own. */
