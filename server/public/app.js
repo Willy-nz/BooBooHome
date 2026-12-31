@@ -11,7 +11,7 @@
   const LONG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const S = { state: null, page: "", start: "", month: "", calView: "month", calOnly: "", events: {}, near: null, week: null, monthData: null, weather: null, photos: [], skew: 0, offline: false, sub: null, dim: false };
-  const HOUSE_SCENES = ["sunny", "sunset", "night", "cloudy", "rainy", "stormy"];
+  const HOUSE_SCENES = ["sunny", "sunset", "night", "cloudy", "rainy", "stormy", "snowy", "night-rainy", "night-stormy", "night-snowy"];
   const DIM_AFTER = 30000;
 
   /* ---- Small helpers ---- */
@@ -507,12 +507,19 @@
   function houseScene() {
     const w = S.weather;
     const hr = now().getHours();
+    const isNight = hr >= 20 || hr < 6;
     const skyKind = w && w.now ? w.now.sky : "";
+    if (isNight) {
+      if (skyKind === "storm") return "night-stormy";
+      if (skyKind === "snow") return "night-snowy";
+      if (skyKind === "rain") return "night-rainy";
+      return "night";
+    }
     if (skyKind === "storm") return "stormy";
+    if (skyKind === "snow") return "snowy";
     if (skyKind === "rain") return "rainy";
-    if (hr >= 20 || hr < 6) return "night";
     if ((hr >= 6 && hr < 8) || (hr >= 18 && hr < 20)) return "sunset";
-    if (skyKind === "cloud" || skyKind === "snow") return "cloudy";
+    if (skyKind === "cloud") return "cloudy";
     return "sunny";
   }
   /** Unified House + Weather + Forecast + Clothes tile. */
