@@ -538,49 +538,39 @@
     const at = d.getHours() * 60 + d.getMinutes();
     const up = minuteOf(day.sunrise, 7);
     const down = minuteOf(day.sunset, 19);
+    // Once it's dark it's the night picture, with rain in it when it's wet.
+    if (at < up - 30 || at > down + 30) return sky === "rain" || sky === "storm" ? "rainynight" : "night";
     if (sky === "storm") return "stormy";
     if (sky === "rain") return "rainy";
-    if (at < up - 30 || at > down + 30) return "night";
     if (at < up + 30 || at > down - 60) return "sunset";
     return sky === "cloud" || sky === "snow" ? "cloudy" : "sunny";
   }
-  /** Unified House + Weather + Forecast + Clothes tile. */
-  function houseWeatherTile(compact) {
+  /** The house with the weather that's on it: the clock, the forecast and what to wear, all over its picture. */
+  function houseWeatherTile() {
     const w = S.weather;
     const t = today();
     const scene = houseScene();
     const later = now().getHours() >= 14;
     const p = w ? (later ? w.packTomorrow : w.packToday) : null;
-    const stage = S.state.house
-      ? h("div", { class: "house-stage" }, h("img", { src: "/house/" + scene + ".jpg?" + S.state.house, alt: "", id: "house", "data-scene": scene }))
-      : h("div", { class: "house-stage plain " + scene, id: "house", "data-scene": scene }, w ? skyPicture(w.now.sky, 5) : null);
-    const head = h("div", { class: "house-head" },
-      h("div", {}, h("p", { class: "t house-clock", id: "clock" }, clockTime(now())), h("p", { class: "house-date" }, sayDate(t))),
-      w ? h("div", { class: "house-temp-box" }, h("p", { class: "t house-temp" }, w.now.temp + "°"), h("p", { class: "house-words" }, w.now.words + (w.days && w.days[0] ? " · " + w.days[0].min + "°/" + w.days[0].max + "°" : "")))
-        : h("div", { class: "house-temp-box" }, h("p", { class: "q small" }, S.state.household.place ? "Updating…" : "No town set")));
-    const hours = w && w.ahead && w.ahead.length && !(atScreen() && H.trim > 1)
-      ? h("div", { class: "house-hours" }, w.ahead.slice(0, 5).map(function (x) {
-          return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", { class: "htemp" }, x.temp + "°"), x.chance >= 30 ? h("p", { class: "hrain" }, x.chance + "%") : null);
-        }))
-      : null;
-    const forecastDays = w && w.days && w.days.length && !(atScreen() && H.trim > 2)
-      ? h("div", { class: "house-days" }, w.days.slice(0, 5).map(function (d, i) {
-          const dt = parse(d.date);
-          return h("div", {}, h("span", { class: "q" }, i === 0 ? "Today" : DAYS[dt.getDay()]), skyPicture(d.sky, compact ? 1.55 : 1.75), h("p", {}, h("span", { class: "dhi" }, d.max + "°"), h("span", { class: "dlo" }, d.min + "°")));
-        }))
-      : null;
-    const wear = p
-      ? h("div", { class: "house-wear" },
-          h("p", { class: "house-wear-title" }, (later ? "Pack for tomorrow" : "Clothes for today") + " · " + p.min + "° to " + p.max + "°"),
-          h("p", { class: "house-wear-main" }, p.wear),
-          p.extra || p.note ? h("p", { class: "house-wear-sub" }, [p.extra ? "Plus " + p.extra + "." : "", p.note || ""].filter(Boolean).join(" ")) : null)
-      : (!w ? h("div", { class: "house-wear" }, h("p", { class: "q small" }, S.state.household.place ? "Can't get the forecast just now. It will keep trying." : "Pick your town on your phone, under More, to see the weather and what to pack.")) : null);
-    const due = dueSoon();
-    const eat = useFirst().sort(function (a, b) { return (a.left < 0) - (b.left < 0); })[0];
-    const inside = [stage, head, h("div", { class: "house-body" }, hours, forecastDays, wear)];
-    return h("section", { class: "card house-hero" }, w ? button("house-open", inside, weatherSheet, { "aria-label": "Weather, see more" }) : inside,
-      due.length || eat ? h("div", { class: "house-due" + (due.length && eat && atScreen() ? " two" : "") }, due.slice(0, eat ? 1 : 2).map(function (x) { return tickRow(x, { when: true }); }), !eat ? null : button("trow row", [foodPicture(eat, "tiny"), h("span", { class: "grow" }, eat.name, h("span", { class: "small q" }, " " + leftWords(eat).toLowerCase()))], function () { go("fridge"); })) : null);
+    const picture = S.state.house ? h("img", { src: "/house/" + scene + ".jpg?" + S.state.house, alt: "", id: "house", "data-scene": scene }) : h("div", { class: "hplain " + scene, id: "house", "data-scene": scene });
+    const top = h("div", { class: "htop" },
+      h("div", { class: "grow" }, h("p", { class: "t hclock", id: "clock" }, clockTime(now())), h("p", { class: "hdate" }, sayDate(t))),
+      w ? h("div", { class: "hright_" }, h("p", { class: "t htemp" }, w.now.temp + "°"), h("p", { class: "hdate" }, w.now.words + (w.days[0] ? " · " + w.days[0].min + "° to " + w.days[0].max + "°" : ""))) : null);
+    const low = h("div", { class: "hlow" },
+      h("div", { class: "hpack" }, p ? [h("p", { class: "hsmall" }, (later ? "Pack for tomorrow" : "Clothes for today") + " · " + p.min + "° to " + p.max + "°"), h("p", { class: "hwear" }, p.wear), p.extra || p.note ? h("p", { class: "hnote" }, [p.extra ? "Plus " + p.extra + "." : "", p.note || ""].filter(Boolean).join(" ")) : null]
+        : w ? null : h("p", { class: "hnote" }, S.state.household.place ? "Can't get the forecast just now. It will keep trying." : "Pick your town on your phone, under More, to see the weather and what to pack.")),
+      w && w.days.length > 1 ? h("div", { class: "hdays" }, w.days.slice(1, 6).map(function (d) { return h("div", {}, h("p", {}, DAYS[parse(d.date).getDay()]), skyPicture(d.sky, 2.1), h("p", {}, h("b", {}, d.max + "°"), " " + d.min + "°")); })) : null);
+    const inside = [picture, h("i", { class: "hshade" }), top, low];
+    // On the kitchen screen these show on their own widgets, when those are on Home.
+    const on = function (k) { return atScreen() && homeWidgets().some(function (x) { return x.w === k; }); };
+    const due = on("todo") || on("house") ? [] : dueSoon();
+    const eat = on("fridge") ? null : useFirst().sort(function (a, b) { return (a.left < 0) - (b.left < 0); })[0];
+    return h("div", { class: "hwrap" }, h("section", { class: "house-hero" }, w ? button("house-open", inside, weatherSheet, { "aria-label": "Weather, see more" }) : h("div", { class: "house-open" }, inside),
+      heroButtons() ? h("div", { class: "hbtns" }, editButton(), button("btn", "+ Add", addSheet)) : null),
+      due.length || eat ? h("div", { class: "card house-due" + (due.length && eat && atScreen() ? " two" : "") }, due.slice(0, eat ? 1 : 2).map(function (x) { return tickRow(x, { when: true }); }), !eat ? null : button("trow row", [foodPicture(eat, "tiny"), h("span", { class: "grow" }, eat.name, h("span", { class: "small q" }, " " + leftWords(eat).toLowerCase()))], function () { go("fridge"); })) : null);
   }
+  /** On the kitchen screen, the house takes the place of the page's heading, buttons and all. */
+  function heroButtons() { return atScreen() && S.page === "home" && !H.edit && homeWidgets().some(function (x) { return x.w === "weather"; }); }
   function bigger(words, size) {
     const p = h("p", { class: "t" }, words);
     p.style.fontSize = size + "rem";
@@ -1148,7 +1138,7 @@
     if (["home", "meals", "week", "fridge"].indexOf(S.page) >= 0) draw();
   }
   const WIDGETS = {
-    weather: ["House and weather", function () { return houseWeatherTile(!atScreen()); }], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], fridge: ["Use soon", fridgeWidget], todo: ["To do", todoWidget],
+    weather: ["House and weather", function () { return houseWeatherTile(); }], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], fridge: ["Use soon", fridgeWidget], todo: ["To do", todoWidget],
     groceries: ["Groceries", groceryWidget], house: ["Due around the house", houseWidget], habits: ["Habits", habitWidget], photo: ["Photos", photoWidget], music: ["Music", musicWidget],
     heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", camerasWidget],
   };
@@ -1182,7 +1172,45 @@
       row.push(h("div", { class: "w w" + size + " w-" + x.w, "data-w": x.w }, H.edit ? editBar(x, all.indexOf(x), all) : null, WIDGETS[x.w][1](size)));
       used += size;
     });
-    return h("div", { class: "hrows " + (cls || "") }, rows.map(function (r) { return h("div", { class: "hrow" + (r.some(function (n) { return /w-photo|w-week|w-weather/.test(n.className); }) ? " tall" : "") }, r); }));
+    const has = function (r, w) { return r.some(function (n) { return n.getAttribute("data-w") === w; }); };
+    return h("div", { class: "hrows " + (cls || "") }, rows.map(function (r) { return h("div", { class: "hrow" + (has(r, "weather") ? " house" : has(r, "week") ? " week" : has(r, "photo") ? " photo" : "") }, r); }));
+  }
+  /** On the kitchen screen, one with nothing in it is a single line, so what has something gets the room. */
+  function quiet(w) {
+    if (!atScreen() || H.edit) return null;
+    const line = function (title, page, tab, right) { return h("section", { class: "card slim row" }, button("grow", [h("span", { class: "t" }, title), h("span", { class: "q" }, " none")], function () { if (tab) H.tab = tab; go(page); }), right); };
+    const plus = function (label, open) { return button("plus", "+", open, { "aria-label": label }); };
+    if (w === "todo" && !openTodos("todo").length && !dueSoon().length) return line("To do", "lists", "todo", plus("Add a to-do", function () { todoSheet(null, { kind: "todo" }); }));
+    if (w === "groceries" && !S.home.groceries.some(function (g) { return !g.done; })) return line("Groceries", "lists", "groceries", plus("Add groceries", function () { grocerySheet(); }));
+    if (w === "fridge" && !useFirst().length) return line("Use soon", "fridge", null, plus("Put something in the fridge", function () { stockAddSheet(); }));
+    if (w === "house" && !openTodos("house").length) return line("Around the house", "lists", "house", plus("Add something that's due", function () { todoSheet(null, { kind: "house" }); }));
+    if (w === "habits" && !S.home.habits.length) return line("Habits", "lists", "habits", plus("Add a habit", function () { habitSheet(null); }));
+    const d = dinnerDay();
+    if (w === "dinner" && !planned(d, "dinner")) return h("section", { class: "card slim row" }, h("span", { class: "t grow" }, "Dinner"), button("btn2", "Pick", function () { pickMeal(d, "dinner"); }));
+    return null;
+  }
+  /** What's on Home, in rows: the week, then a line for each empty one, then the rest. */
+  function homeStack(list, all, sizeOf) {
+    const slim = [];
+    const first = [];
+    const rest = [];
+    list.forEach(function (x) { const q = quiet(x.w); if (q) slim.push(q); else (x.w === "weather" || x.w === "week" ? first : rest).push(x); });
+    // Nothing is empty: just the family's own order.
+    if (!slim.length) {
+      const box = homeRows(list, all, 6, sizeOf);
+      // A photo left on a row of its own would be a thin strip, so it goes in beside the ones above it.
+      const last = box.lastChild;
+      const above = last && last.previousSibling;
+      if (atScreen() && window.innerHeight >= window.innerWidth && !H.edit && last.className === "hrow photo" && last.childNodes.length === 1 && above && above.className === "hrow" && above.childNodes.length < 4) { above.appendChild(last.firstChild); above.className = "hrow four"; box.removeChild(last); }
+      return [box];
+    }
+    const lines = [];
+    const most = slim.length === 4 ? (window.innerWidth > window.innerHeight ? 2 : 4) : 3;
+    while (slim.length) lines.push(h("div", { class: "hrow slims" }, slim.splice(0, most)));
+    const box = homeRows(first, all, 6, sizeOf);
+    lines.forEach(function (l) { box.appendChild(l); });
+    [].slice.call(homeRows(rest, all, 6, sizeOf).childNodes).forEach(function (n) { box.appendChild(n); });
+    return [box];
   }
   const UNDER_HOUSE = ["music", "heat", "cameras", "photo"];
   /** On a wide screen the house is always on the left, with up to two of what's playing, switched on or watched under it; everything else is beside it, in the family's order. */
@@ -1193,14 +1221,14 @@
     const own = function (x) { return x.w === "weather" ? 6 : x.size; };
     const house = all.filter(function (x) { return x.w === "weather"; });
     const under = wide && house.length ? all.filter(function (x) { return UNDER_HOUSE.indexOf(x.w) >= 0; }).sort(function (a, b) { return UNDER_HOUSE.indexOf(a.w) - UNDER_HOUSE.indexOf(b.w); }).slice(0, 2) : [];
-    // A crowded screen goes without a photo first, then whichever of these didn't fit under the house.
-    const list = all.filter(function (x) { return under.indexOf(x) >= 0 || H.edit || !atScreen() || H.trim < 3 || (x.w !== "photo" && !(under.length && UNDER_HOUSE.indexOf(x.w) >= 0)); });
-    if (!wide || !house.length) return h("div", { class: "hhome" + (H.edit ? " editing" : "") }, homeRows(list, all, 6, own), H.edit ? homeTray() : null);
+    // A crowded screen goes without a photo first (and, on a wide one, dinner, which is in the week as well), then whichever of these didn't fit under the house.
+    const list = all.filter(function (x) { return under.indexOf(x) >= 0 || H.edit || !atScreen() || ((H.trim < 3 || (x.w !== "photo" && !(under.length && UNDER_HOUSE.indexOf(x.w) >= 0))) && !(wide && H.trim > 0 && (x.w === "dinner" || (x.w === "photo" && under.length)))); });
+    if (!wide || !house.length) return h("div", { class: "hhome" + (H.edit ? " editing" : "") }, homeStack(list, all, own), H.edit ? homeTray() : null);
     const left = house.concat(under);
     const right = list.filter(function (x) { return left.indexOf(x) < 0; });
     return h("div", { class: "hhome beside" + (H.edit ? " editing" : "") },
       homeRows(left, all, 6, function (x) { return x.w === "weather" || under.length === 1 ? 6 : 3; }, "hleft"),
-      h("div", { class: "hright" }, homeRows(right, all, 6, own), H.edit ? homeTray() : null));
+      h("div", { class: "hright" }, homeStack(right, all, own), H.edit ? homeTray() : null));
   }
   /* Changing what's on Home: move, resize, take off, put back. */
   async function saveLayout(list) {
@@ -1228,14 +1256,14 @@
     const off = Object.keys(WIDGETS).filter(function (w) { return widgetReady(w) && on.indexOf(w) < 0; });
     return h("section", { class: "card col" }, h("p", {}, h("b", {}, off.length ? "Tap to put on Home" : "Everything's on Home")), off.length ? h("div", { class: "chips" }, off.map(function (w) { return button("chip", "+ " + widgetName(w), function () { saveLayout(homeWidgets().concat({ w: w, size: w === "week" ? 6 : 3 })); }); })) : null);
   }
-  /** Shortens the lists and the house a little at a time until everything on Home fits on the screen at once. */
+  /** Starts with long lists and shortens them a little at a time until everything on Home fits on the screen at once. */
   function fitHome() {
     if (!atScreen() || S.page !== "home" || H.edit) return;
     const swap = function () { const old = document.querySelector(".hhome"); if (old) old.parentNode.replaceChild(homeBody(), old); return Boolean(old); };
-    const over_ = function () { return [].some.call(document.querySelectorAll(".hhome,.hleft,.hright,.hhome .house-open"), function (n) { return n.scrollHeight > n.clientHeight + 3; }); };
-    for (H.trim = 0; H.trim <= 3; H.trim += 1) if (!swap() || !over_()) return;
+    const over_ = function () { return [].some.call(document.querySelectorAll(".hhome,.hleft,.hright"), function (n) { return n.scrollHeight > n.clientHeight + 3; }); };
+    for (H.trim = -2; H.trim <= 3; H.trim += 1) if (!swap() || !over_()) return;
     // Too much to fit even then: it scrolls, with the lists at a useful length.
-    H.trim = 2;
+    H.trim = window.innerWidth > window.innerHeight ? 3 : 2;
     swap();
   }
   function editButton() { return button(H.edit ? "btn" : "btn2", H.edit ? "Done" : "Change", function () { H.edit = !H.edit; draw(); }); }
@@ -1330,9 +1358,10 @@
   function mealOf(id) { return (S.home ? S.home.meals : []).filter(function (m) { return m.id === id; })[0] || null; }
   function mealName(p) { const m = p.meal && mealOf(p.meal); return m ? m.name : p.words || ""; }
   function mealPhoto(m, cls) { return m && m.picture ? h("img", { src: "/api/meals/" + m.id + "/picture?v=" + m.picture, alt: "", loading: "lazy", class: cls || "", draggable: "false" }) : null; }
+  function dinnerDay() { return addDays(today(), now().getHours() >= 20 ? 1 : 0); }
   function dinnerWidget(size) {
-    const tomorrow = now().getHours() >= 20;
-    const d = addDays(today(), tomorrow ? 1 : 0);
+    const d = dinnerDay();
+    const tomorrow = d !== today();
     const p = planned(d, "dinner");
     const m = p && p.meal ? mealOf(p.meal) : null;
     const head = h("p", { class: "q grow" }, tomorrow ? "Dinner tomorrow" : "Dinner tonight");
@@ -1370,8 +1399,10 @@
     const all = S.home.todos.filter(function (x) { return x.kind === "todo"; });
     const list = all.slice(0, atScreen() ? (size === 6 ? 8 : size === 3 ? 6 : 5) - H.trim : 5);
     const left = openTodos("todo").length;
+    const due = atScreen() && !homeWidgets().some(function (x) { return x.w === "house"; }) ? dueSoon().slice(0, H.trim > 2 ? 0 : H.trim > 1 ? 1 : 2) : [];
     return wcard("To do", button("plus", "+", function () { todoSheet(null, { kind: "todo" }); }, { "aria-label": "Add a to-do" }), [
-      list.length ? list.map(function (x) { return tickRow(x, { when: true }); }) : h("p", { class: "q" }, "Nothing on the list. Enjoy it."),
+      list.length ? list.map(function (x) { return tickRow(x, { when: true }); }) : due.length ? null : h("p", { class: "q" }, "Nothing on the list. Enjoy it."),
+      due.length ? [h("p", { class: "small q hsub" }, "Around the house"), due.map(function (x) { return tickRow(x, { when: true }); })] : null,
       left > list.length ? more((left - list.length) + " more", function () { H.tab = "todo"; go("lists"); }) : null], size === 6 ? "cols" : "");
   }
   function groceryWidget(size) {
@@ -1894,8 +1925,8 @@
   }
   function kpage(title, body, actions, strip) {
     const wide = window.innerWidth > window.innerHeight;
-    return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") + (S.dim ? " is-dim" : "") }, h("div", { class: "kin" },
-      h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, S.page === "home" ? editButton() : null, button("btn", "+ Add", addSheet)),
+    return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") + (S.dim ? " is-dim" : "") }, h("div", { class: "kin" + (title === null && !wide ? " bleed" : "") },
+      title === null ? null : h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, S.page === "home" ? editButton() : null, button("btn", "+ Add", addSheet)),
       tohyeeWarning(), body, strip, knav()));
   }
   /** On the home page only when there's a new version. It only ever installs the latest release. */
@@ -2076,7 +2107,7 @@
           e ? h("div", { class: "card" + (pack ? " full" : "") }, h("p", { class: "q" }, "Next: " + sayDay(e.date) + (e.startTime ? ", " + sayTime(e.startTime) : "")), bigger(e.title, 1.4)) : null,
           first ? null : h("div", { class: "card full" }, bigger("Your photos will show here", 1.4), h("p", {}, "Add some from your phone, under Photos. Tap anywhere to open the calendar."))));
     },
-    home: function () { return kpage(greeting(), homeBody(), null, [updateStrip()]); },
+    home: function () { return kpage(heroButtons() ? null : greeting(), homeBody(), null, [updateStrip()]); },
     meals: mealsPage,
     fridge: fridgePage,
     lists: listsPage,
@@ -3267,7 +3298,7 @@
   }
   function houseSheet() {
     const input = h("input", { type: "file", accept: ".json,application/json", hidden: true });
-    const add = button("btn wide", S.state.house ? "Choose a new file" : "Choose the file", function () { input.click(); });
+    const add = button("btn wide", S.state.house ? "Choose a whole new set" : "Choose the file", function () { input.click(); });
     input.addEventListener("change", async function () {
       const file = input.files[0];
       input.value = "";
@@ -3287,8 +3318,24 @@
         toast(e.message);
       }
     });
-    sheet("House pictures", S.state.house ? h("img", { src: "/house/sunny.jpg?" + S.state.house, alt: "", class: "bigpic" }) : null,
-      h("p", {}, "They stay on your home server. Only your logins and the kitchen screen can see them."), input, add,
+    const one = h("input", { type: "file", accept: "image/*", hidden: true });
+    let which = "";
+    one.addEventListener("change", doing(async function () {
+      const file = one.files[0];
+      one.value = "";
+      if (!file) return;
+      toast("Adding…");
+      const blob = await shrink(file).catch(function () { return file; });
+      const r = await fetch("/api/house/" + which, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" }, body: blob });
+      const answer = await r.json().catch(function () { return {}; });
+      if (!r.ok) throw new Error(answer.error || "That didn't go.");
+      await load();
+      houseSheet();
+      toast("That one's swapped.");
+    }));
+    const scenes = [["sunny", "Sunny"], ["cloudy", "Cloudy"], ["rainy", "Rainy"], ["stormy", "Stormy"], ["sunset", "Sunrise and sunset"], ["night", "Night"], ["rainynight", "Rainy night"]];
+    sheet("House pictures", S.state.house ? [h("p", {}, "Tap one to swap it for a picture on this device."), one, h("div", { class: "hset" }, scenes.map(function (x) { return button("", [h("img", { src: "/house/" + x[0] + ".jpg?" + S.state.house, alt: "" }), h("span", { class: "small" }, x[1])], function () { which = x[0]; one.click(); }); }))] : null,
+      h("p", { class: "small q" }, "They stay on your home server. Only your logins and the kitchen screen can see them."), input, add,
       S.state.house ? button("btn2 wide", "Take them out", confirming("Tap again to take them out", async function () { await api("DELETE", "/api/house"); closeSheet(); await load(); })) : null);
   }
   function placeSheet() {

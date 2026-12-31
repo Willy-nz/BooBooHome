@@ -44,6 +44,29 @@ test("the family's house shows to people signed in and the kitchen screen, and n
   assert.deepEqual((await b.get("/icon-192.png")).buffer, ordinary);
 });
 
+test("one picture can be swapped, and a wet night has its own when there is one", async (t) => {
+  const s = await start(t);
+  const { b } = await s.parent();
+  const { b: screen } = await s.linkScreen(b);
+  const drawn = await require("sharp")({ create: { width: 2400, height: 1000, channels: 3, background: "#123" } }).png().toBuffer();
+  assert.equal((await b.call("POST", "/api/house/rainynight", drawn)).status, 409);
+  await b.post("/api/house", set(1));
+  const get = async (name) => (await screen.get(`/house/${name}.jpg`)).buffer;
+  assert.deepEqual(await get("rainynight"), await get("night"));
+  const at = (await b.get("/api/state")).data.house;
+  assert.equal((await b.call("POST", "/api/house/rainynight", drawn)).status, 200);
+  assert.ok((await b.get("/api/state")).data.house > at);
+  assert.notDeepEqual(await get("rainynight"), await get("night"));
+  assert.equal((await require("sharp")(await get("rainynight")).metadata()).width, 1600);
+  assert.equal((await b.call("POST", "/api/house/secret", drawn)).status, 400);
+  assert.equal((await b.call("POST", "/api/house/night", Buffer.from("no"))).status, 415);
+  assert.ok([401, 403].includes((await screen.call("POST", "/api/house/night", drawn)).status));
+  // A whole new set without one keeps it.
+  const kept = await get("rainynight");
+  await b.post("/api/house", set(2));
+  assert.deepEqual(await get("rainynight"), kept);
+});
+
 test("a wrong or half-finished file changes nothing", async (t) => {
   const s = await start(t);
   const { b } = await s.parent();

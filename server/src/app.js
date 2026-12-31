@@ -662,8 +662,15 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           tell("state");
           return json(200, { house: house.at() });
         }
+        const swap = request.method === "POST" && /^\/api\/house\/([a-z]{1,20})$/.exec(url.pathname);
+        if (swap) {
+          allow("admin");
+          await house.swap(swap[1], await readBody(request, 12 * 1024 * 1024));
+          tell("state");
+          return json(200, { house: house.at() });
+        }
         // The family's own house: only for people signed in here and the linked screen.
-        const home = reading && /^\/house\/(sunny|sunset|night|cloudy|rainy|stormy)\.jpg$/.exec(url.pathname);
+        const home = reading && /^\/house\/(sunny|sunset|night|rainynight|cloudy|rainy|stormy)\.jpg$/.exec(url.pathname);
         if (home) {
           allow("family");
           const body = house.read(`${home[1]}.jpg`);
