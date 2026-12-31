@@ -1601,24 +1601,26 @@
       { label: x.name, zones: "[data-place]", drop: function (z) { const to = z.getAttribute("data-place"); if (to !== x.place) movePlace(x, to).catch(function (e) { toast(e.message); }); else draw(); } });
   }
   async function movePlace(x, to) { await change("PATCH", "/api/stock/" + x.id, { place: to }); toast(x.name + (to === "freezer" ? " is in the freezer. Its date starts again." : " moved.")); }
-  /** One door, with four shelves. The drawings (public/kitchen) are split into the same four. */
+  /** Behind one door: the freezer has two rows, the fridge and the pantry four. The drawings (public/kitchen) are split into the same rows. */
   function foodDoor(place, name) {
     const all = S.home.stock.filter(function (x) { return x.place === place; });
-    const shelves = [[], [], [], []];
-    all.forEach(function (x, i) { shelves[place === "fridge" ? x.shelf - 1 : Math.floor((i * 4) / Math.max(4, all.length))].push(x); });
+    const shelves = place === "freezer" ? [[], []] : [[], [], [], []];
+    const rows = shelves.length;
+    all.forEach(function (x, i) { shelves[place === "fridge" ? x.shelf - 1 : Math.floor((i * rows) / Math.max(rows, all.length))].push(x); });
     const door = h("section", { class: "door door-" + place + (hasArt(place) ? " drawn" : ""), "data-place": place }, shelves.map(function (s) { return h("div", { class: "shelf" }, s.map(foodTile)); }), all.length ? null : h("p", { class: "dempty q" }, place === "fridge" ? "Nothing in here yet. Add what's in, or ask your AI to." : "Nothing in here yet."));
     if (hasArt(place)) door.style.backgroundImage = "url(/kitchen/" + place + ".webp)";
     return h("div", { class: "doorbox d-" + place }, h("div", { class: "row whead" }, h("h2", { class: "t grow" }, name, all.length ? h("span", { class: "q small" }, "  " + all.length) : null), button("plus", "+", function () { stockAddSheet(place); }, { "aria-label": "Put something in the " + place })), door);
   }
+  /** The fridge itself: one steel cabinet, the freezer on top. */
+  function fridgeFreezer() { return h("div", { class: "steel" }, foodDoor("freezer", "Freezer"), foodDoor("fridge", "Fridge")); }
   function fridgePage() {
     if (!S.home) return atScreen() ? kpage("Fridge", h("p", { class: "q" }, "Loading…"), null) : ppage("Fridge", null, h("p", { class: "q" }, "Loading…"));
     const first = useFirst();
     const strip = first.length ? h("section", { class: "card usefirst" }, h("b", {}, "Use first"), h("div", { class: "chips slide" }, first.slice(0, atScreen() ? 6 : 8).map(function (x) { return button("chip u-" + x.state, [foodPicture(x, "tiny"), x.name, h("span", { class: "small q" }, leftWords(x))], function () { stockSheet(x); }); }))) : null;
-    if (atScreen()) return kpage("Fridge", h("div", { class: "fpage" }, strip, h("div", { class: "doors" }, PLACES.map(function (p) { return foodDoor(p[0], p[1]); }))), null);
-    H.place = H.place || "fridge";
-    const now_ = PLACES.filter(function (p) { return p[0] === H.place; })[0];
-    return ppage("Fridge", button("btn", "+ Add", function () { stockAddSheet(H.place); }), foodTabs(), strip,
-      h("div", { class: "chips" }, PLACES.map(function (p) { return button("chip", p[1], function () { H.place = p[0]; draw(); }, { "aria-pressed": String(H.place === p[0]) }); })), foodDoor(now_[0], now_[1]));
+    if (atScreen()) return kpage("Fridge", h("div", { class: "fpage" }, strip, h("div", { class: "doors" }, fridgeFreezer(), foodDoor("pantry", "Pantry"))), null);
+    const pantry = H.place === "pantry";
+    return ppage("Fridge", button("btn", "+ Add", function () { stockAddSheet(pantry ? "pantry" : undefined); }), foodTabs(), strip,
+      h("div", { class: "chips" }, [["fridge", "Fridge and freezer"], ["pantry", "Pantry"]].map(function (p) { return button("chip", p[1], function () { H.place = p[0]; draw(); }, { "aria-pressed": String(pantry === (p[0] === "pantry")) }); })), pantry ? foodDoor("pantry", "Pantry") : fridgeFreezer());
   }
   function fridgeWidget(size) {
     const list = useFirst();
