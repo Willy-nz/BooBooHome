@@ -83,6 +83,14 @@ const MIGRATIONS = [
   create table habits (id integer primary key autoincrement, name text not null, person_id integer references people(id) on delete set null, sort integer not null, created_at integer not null, owner_id integer references users(id) on delete cascade) strict;
   create table habit_days (habit_id integer not null references habits(id) on delete cascade, date text not null, primary key (habit_id, date)) strict;
   `,
+  // The fridge, freezer and pantry (stock.js). "since" is the day it went where it is; "pack_kind" is what the date on the pack says.
+  `
+  create table stock (
+    id integer primary key autoincrement, name text not null, amount text, place text not null check (place in ('fridge','freezer','pantry')),
+    since text not null, opened_on text, pack_date text, pack_kind text not null default 'use' check (pack_kind in ('use','best')),
+    gone_at integer, gone_how text, added_by text not null, created_at integer not null
+  ) strict;
+  `,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */
@@ -108,7 +116,9 @@ function openStore(dataDir) {
     all: (sql, ...args) => db.prepare(sql).all(...args),
     get: (sql, ...args) => db.prepare(sql).get(...args),
     run: (sql, ...args) => db.prepare(sql).run(...args),
+    /** All of it or none of it. One inside another joins in with the outer one. */
     tx(work) {
+      if (db.isTransaction) return work();
       db.exec("begin immediate");
       try {
         const result = work();

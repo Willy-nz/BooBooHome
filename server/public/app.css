@@ -437,3 +437,31 @@ select.mini{width:100%;min-width:0;border:1.5px solid var(--line);border-radius:
 .mealside{flex:1;min-height:0;display:flex}.mealside>.col{flex:4 1 0;min-width:0;min-height:0;overflow-y:auto}.mealside>.col:first-child{flex:5 1 0;margin:0 1rem 0 0}.mealside>.col+.col{margin-top:0}
 .mealside .mweek{padding:.2rem .9rem}.mealside .mday{min-height:0;padding:.25rem 0}.mealside .mcell{min-height:3.1rem;padding:.2rem .5rem}.mealside .mcell img{width:2.7rem;height:2.7rem}
 .greet{font-size:1.55rem;white-space:nowrap}
+
+/* The fridge, freezer and pantry */
+.food{display:block;width:3.2rem;height:3.2rem;font-size:2.5rem;line-height:3.2rem;text-align:center;object-fit:contain;margin:0 auto}.food.tiny{display:inline-block;width:1.6rem;height:1.6rem;font-size:1.25rem;line-height:1.6rem;margin:0 .45rem 0 0;flex:none;vertical-align:middle}.food.large{width:5rem;height:5rem;font-size:4rem;line-height:5rem;margin:0 1rem 0 0;flex:none}
+.fpage{flex:1;min-height:0;display:flex;flex-direction:column}.fpage>*+*{margin-top:.8rem}
+.usefirst{display:flex;align-items:center;flex-wrap:wrap}.usefirst>b{margin-right:.8rem}.usefirst .chip{min-height:2.3rem;background:var(--soft);border-color:transparent}.usefirst .chip .q{margin-left:.4rem}.kitchen .usefirst{padding:.55rem 1rem;flex:none}
+.doors{flex:1;min-height:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:minmax(0,3fr) minmax(0,2fr);grid-gap:.9rem}.d-fridge{grid-column:1/-1}
+.wide-screen .doors{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}.wide-screen .d-fridge{grid-column:auto}
+.doorbox{display:flex;flex-direction:column;min-height:0;min-width:0}.doorbox .whead{flex:none;margin-bottom:.45rem}.doorbox .plus{margin:0}
+.door{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;border-radius:1.4rem;border:.45rem solid var(--card);box-shadow:0 0 0 1.5px var(--line);background:linear-gradient(#F3F8FB,#E6EFF4);background-size:100% 100%;overflow:hidden;color:#23303A}
+.door-freezer{background:linear-gradient(#E3EFF8,#D2E3F0)}.door-pantry{background:linear-gradient(#F6EEE2,#EDE1CF)}
+.night .door{background:linear-gradient(#27333D,#1E2830);color:var(--ink)}.night .door-freezer{background:linear-gradient(#22313F,#1A2632)}.night .door-pantry{background:linear-gradient(#322C24,#28231C)}
+.door.drawn{background-size:100% 100%}
+.shelf{flex:1 1 0;min-height:0;display:flex;align-items:flex-end;overflow-x:auto;overflow-y:hidden;padding:.2rem .5rem .3rem;-webkit-overflow-scrolling:touch}
+.door:not(.drawn) .shelf{border-bottom:.28rem solid rgba(120,150,170,.28)}.door:not(.drawn) .shelf:last-of-type{border-bottom:0;background:rgba(255,255,255,.28)}.door-pantry:not(.drawn) .shelf{border-bottom-color:rgba(150,115,70,.35)}.night .door:not(.drawn) .shelf:last-of-type{background:rgba(255,255,255,.04)}
+.ftile{flex:none;width:5.7rem;padding:.2rem .25rem;border-radius:.7rem;text-align:center;font-size:.82rem;line-height:1.15}.ftile .clip2{font-size:.82rem}.drawn .ftile .clip2,.drawn .ftile .fleft,.drawn .ftile .fresh{position:relative}
+.drawn .ftile{background:rgba(255,255,255,.55)}.night .drawn .ftile{color:#23303A}
+.fresh{display:block;height:.34rem;border-radius:1rem;background:rgba(90,110,125,.2);overflow:hidden;margin:.22rem 0 .12rem}.fresh i{display:block;height:100%;border-radius:1rem;background:#5B9A69}.f-soon i{background:#D99A2B}.f-today i{background:#D9722B}.f-bin i,.f-check i{background:#C2483C}.f-keeps i,.f-old i{background:#8FA6B5}
+.fleft{display:block;font-size:.72rem;font-weight:600}.s-bin .fleft,.s-check .fleft,.s-today .fleft{color:#A5372C}.s-soon .fleft{color:#8A5A08}.night .s-bin .fleft,.night .s-check .fleft,.night .s-today .fleft{color:#F0A79F}.night .s-soon .fleft{color:#E9BE70}.night .drawn .s-bin .fleft,.night .drawn .s-check .fleft,.night .drawn .s-today .fleft{color:#A5372C}.night .drawn .s-soon .fleft{color:#8A5A08}
+.s-bin .food{opacity:.55}
+.ftag{font-weight:600;flex:none}.u-bin,.u-check,.u-today{color:#A5372C}.u-soon{color:#8A5A08}.chip.u-bin,.chip.u-check,.chip.u-today,.chip.u-soon{color:var(--ink)}.night .ftag.u-bin,.night .ftag.u-check,.night .ftag.u-today{color:#F0A79F}.night .ftag.u-soon{color:#E9BE70}
+.dempty{position:absolute;top:42%;left:1rem;right:1rem;text-align:center}.door.over{box-shadow:0 0 0 3px var(--dark)}
+.phone .door{min-height:32rem}.phone .ftile{width:5.4rem}.house-due .trow{min-height:2.35rem;text-align:left}
+.wide-screen .food:not(.tiny):not(.large){width:2.9rem;height:2.9rem;font-size:2.2rem;line-height:2.9rem}
+.ftile .fname{display:block;font-size:.82rem}
+.usefirst{flex-wrap:nowrap}.usefirst>b{flex:none}.usefirst .chips{min-width:0;flex:1}.usefirst .chips .chip{flex:none}.phone .usefirst{display:block}.phone .usefirst .chips{margin-top:.3rem}
+.house-due.two{display:flex}.house-due.two>*{flex:1 1 0;min-width:0;border-top:0}.house-due.two>*+*{margin-left:1rem}
+.kitchen:not(.wide-screen) .d-fridge .ftile{width:7.2rem}.kitchen:not(.wide-screen) .d-fridge .food{width:4.8rem;height:4.8rem;font-size:3.8rem;line-height:4.8rem}.kitchen:not(.wide-screen) .d-fridge .fname{font-size:.95rem}
+.phone .food:not(.tiny):not(.large){width:3.6rem;height:3.6rem;font-size:2.8rem;line-height:3.6rem}

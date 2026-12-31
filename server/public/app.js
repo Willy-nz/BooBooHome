@@ -575,9 +575,10 @@
           p.extra || p.note ? h("p", { class: "house-wear-sub" }, [p.extra ? "Plus " + p.extra + "." : "", p.note || ""].filter(Boolean).join(" ")) : null)
       : (!w ? h("div", { class: "house-wear" }, h("p", { class: "q small" }, S.state.household.place ? "Can't get the forecast just now. It will keep trying." : "Pick your town on your phone, under More, to see the weather and what to pack.")) : null);
     const due = dueSoon();
+    const eat = useFirst().sort(function (a, b) { return (a.left < 0) - (b.left < 0); })[0];
     const inside = [stage, head, h("div", { class: "house-body" }, hours, forecastDays, wear)];
     return h("section", { class: "card house-hero" }, w ? button("house-open", inside, weatherSheet, { "aria-label": "Weather, see more" }) : inside,
-      due.length ? h("div", { class: "house-due" }, due.slice(0, 2).map(function (x) { return tickRow(x, { when: true }); })) : null);
+      due.length || eat ? h("div", { class: "house-due" + (due.length && eat && atScreen() ? " two" : "") }, due.slice(0, eat ? 1 : 2).map(function (x) { return tickRow(x, { when: true }); }), !eat ? null : button("trow row", [foodPicture(eat, "tiny"), h("span", { class: "grow" }, eat.name, h("span", { class: "small q" }, " " + leftWords(eat).toLowerCase()))], function () { go("fridge"); })) : null);
   }
   function bigger(words, size) {
     const p = h("p", { class: "t" }, words);
@@ -1143,10 +1144,10 @@
   }
   function drawHome() {
     if (S.page === "lists") return drawLists();
-    if (["home", "meals", "week"].indexOf(S.page) >= 0) draw();
+    if (["home", "meals", "week", "fridge"].indexOf(S.page) >= 0) draw();
   }
   const WIDGETS = {
-    weather: ["House and weather", function () { return houseWeatherTile(!atScreen()); }], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], todo: ["To do", todoWidget],
+    weather: ["House and weather", function () { return houseWeatherTile(!atScreen()); }], week: ["The week", weekWidget], dinner: ["Dinner", dinnerWidget], fridge: ["Use soon", fridgeWidget], todo: ["To do", todoWidget],
     groceries: ["Groceries", groceryWidget], house: ["Due around the house", houseWidget], habits: ["Habits", habitWidget], photo: ["Photos", photoWidget], music: ["Music", musicWidget],
     heat: ["Heat pumps", heatWidget], business: ["Glimmers", businessWidget], ahead: ["Coming up", aheadWidget], cameras: ["Cameras", camerasWidget],
   };
@@ -1441,7 +1442,7 @@
   /* Adding and changing */
   function addSheet() {
     const t = today();
-    sheet("Add", h("div", { class: "pair" }, [["To-do", function () { todoSheet(null, { kind: "todo" }); }], ["Groceries", grocerySheet], ["Calendar", function () { eventSheet(null, { date: S.page === "week" && S.start > t ? S.start : t }); }], ["Dinner", function () { pickMeal(planned(t, "dinner") ? addDays(t, 1) : t, "dinner"); }], ["Due around the house", function () { todoSheet(null, { kind: "house" }); }], ["Habit", function () { habitSheet(null); }]].map(function (x) { return button("card addtile", h("b", {}, x[0]), x[1]); })));
+    sheet("Add", h("div", { class: "pair" }, [["To-do", function () { todoSheet(null, { kind: "todo" }); }], ["Groceries", grocerySheet], ["Fridge", function () { stockAddSheet(); }], ["Calendar", function () { eventSheet(null, { date: S.page === "week" && S.start > t ? S.start : t }); }], ["Dinner", function () { pickMeal(planned(t, "dinner") ? addDays(t, 1) : t, "dinner"); }], ["Due around the house", function () { todoSheet(null, { kind: "house" }); }], ["Habit", function () { habitSheet(null); }]].map(function (x) { return button("card addtile", h("b", {}, x[0]), x[1]); })));
   }
   /** On a phone: is it for everyone, or only here? The kitchen screen only has what's for everyone. */
   function mineChips(get, set) {
@@ -1566,10 +1567,113 @@
     const aisles = [];
     left.forEach(function (g) { if (!aisles.length || aisles[aisles.length - 1].name !== g.aisle) aisles.push({ name: g.aisle, items: [] }); aisles[aisles.length - 1].items.push(g); });
     return [left.length ? null : h("p", { class: "q" }, "Nothing to get."), left.length ? boxed(aisles.map(function (a) { return [h("h3", { class: "small q lhead" }, a.name), a.items.map(groceryRow)]; })) : null,
-      got.length ? [h("h3", { class: "small q lhead" }, "Got"), boxed(got.map(groceryRow)), button("btn2", "Clear what's got", doing(function () { return change("POST", "/api/groceries/clear", {}); }))] : null];
+      got.length ? [h("h3", { class: "small q lhead" }, "Got"), boxed(got.map(groceryRow)), h("div", { class: "chips" }, button("chip tint", "Put it in the fridge", doing(async function () { const r = await change("POST", "/api/stock/put-away", {}); toast(r.added ? plural(r.added, "thing") + " put away." : "None of that is food."); })), button("chip tint", "Clear what's got", doing(function () { return change("POST", "/api/groceries/clear", {}); })))] : null];
   }
   function houseList() { const l = openTodos("house"); return l.length ? boxed(l.map(dueRow)) : h("p", { class: "q" }, "Bins, bills, the car rego, gardening. Each one shows here, soonest first."); }
   function habitList() { return S.home.habits.length ? boxed(S.home.habits.map(habitRow)) : h("p", { class: "q" }, "Something small to do most days. Blank days are fine."); }
+
+  /* ---- The fridge, freezer and pantry ---- */
+  const PLACES = [["fridge", "Fridge"], ["freezer", "Freezer"], ["pantry", "Pantry"]];
+  function foodTabs() { return h("div", { class: "chips" }, [["meals", "Meals"], ["fridge", "Fridge"]].map(function (x) { return button("chip", x[1], function () { go(x[0]); }, { "aria-pressed": String(S.page === x[0]) }); })); }
+  function hasArt(name) { return (S.home.art || []).indexOf(name) >= 0; }
+  function foodPicture(x, cls) { return hasArt("food/" + x.art) ? h("img", { src: "/kitchen/food/" + x.art + ".webp", alt: "", class: "food " + (cls || ""), draggable: "false" }) : h("span", { class: "food " + (cls || ""), "aria-hidden": "true" }, x.icon); }
+  /** What it says about how off something is. A guess always says so. */
+  function leftWords(x) {
+    if (x.state === "keeps") return "Keeps";
+    if (x.state === "bin") return "Throw it out";
+    if (x.state === "check") return "Check it first";
+    if (x.state === "old") return "In a while";
+    const about = x.guess ? "About " : "";
+    if (x.left === 0) return x.guess ? "Best today" : "Last day today";
+    if (x.left < 14) return about + x.left + (x.left === 1 ? " day" : " days") + (x.guess ? "" : " left");
+    if (x.left < 60) return about + Math.round(x.left / 7) + " weeks" + (x.guess ? "" : " left");
+    return about + Math.round(x.left / 30) + " months" + (x.guess ? "" : " left");
+  }
+  function freshBar(x) {
+    const fill = h("i", {});
+    fill.style.width = (x.left === null ? 100 : Math.max(x.left < 0 ? 100 : 8, Math.min(100, (100 * x.left) / x.of))) + "%";
+    return h("span", { class: "fresh f-" + x.state, "aria-hidden": "true" }, fill);
+  }
+  /** What needs eating in the next couple of days, or has gone past it. */
+  function useFirst() { return (S.home && S.home.stock ? S.home.stock : []).filter(function (x) { return x.place !== "freezer" && ["bin", "check", "today", "soon"].indexOf(x.state) >= 0; }); }
+  function foodTile(x) {
+    return dragTo(button("ftile s-" + x.state, [foodPicture(x), h("b", { class: "one fname" }, x.name), freshBar(x), h("span", { class: "fleft one" }, leftWords(x).replace("About ", "~"))], function () { stockSheet(x); }, { "aria-label": x.name + (x.amount ? ", " + x.amount : "") + ", " + leftWords(x) }),
+      { label: x.name, zones: "[data-place]", drop: function (z) { const to = z.getAttribute("data-place"); if (to !== x.place) movePlace(x, to).catch(function (e) { toast(e.message); }); else draw(); } });
+  }
+  async function movePlace(x, to) { await change("PATCH", "/api/stock/" + x.id, { place: to }); toast(x.name + (to === "freezer" ? " is in the freezer. Its date starts again." : " moved.")); }
+  /** One door, with four shelves. The drawings (public/kitchen) are split into the same four. */
+  function foodDoor(place, name) {
+    const all = S.home.stock.filter(function (x) { return x.place === place; });
+    const shelves = [[], [], [], []];
+    all.forEach(function (x, i) { shelves[place === "fridge" ? x.shelf - 1 : Math.floor((i * 4) / Math.max(4, all.length))].push(x); });
+    const door = h("section", { class: "door door-" + place + (hasArt(place) ? " drawn" : ""), "data-place": place }, shelves.map(function (s) { return h("div", { class: "shelf" }, s.map(foodTile)); }), all.length ? null : h("p", { class: "dempty q" }, place === "fridge" ? "Nothing in here yet. Add what's in, or ask your AI to." : "Nothing in here yet."));
+    if (hasArt(place)) door.style.backgroundImage = "url(/kitchen/" + place + ".webp)";
+    return h("div", { class: "doorbox d-" + place }, h("div", { class: "row whead" }, h("h2", { class: "t grow" }, name, all.length ? h("span", { class: "q small" }, "  " + all.length) : null), button("plus", "+", function () { stockAddSheet(place); }, { "aria-label": "Put something in the " + place })), door);
+  }
+  function fridgePage() {
+    if (!S.home) return atScreen() ? kpage("Fridge", h("p", { class: "q" }, "Loading…"), null) : ppage("Fridge", null, h("p", { class: "q" }, "Loading…"));
+    const first = useFirst();
+    const strip = first.length ? h("section", { class: "card usefirst" }, h("b", {}, "Use first"), h("div", { class: "chips slide" }, first.slice(0, atScreen() ? 6 : 8).map(function (x) { return button("chip u-" + x.state, [foodPicture(x, "tiny"), x.name, h("span", { class: "small q" }, leftWords(x))], function () { stockSheet(x); }); }))) : null;
+    if (atScreen()) return kpage("Fridge", h("div", { class: "fpage" }, strip, h("div", { class: "doors" }, PLACES.map(function (p) { return foodDoor(p[0], p[1]); }))), null);
+    H.place = H.place || "fridge";
+    const now_ = PLACES.filter(function (p) { return p[0] === H.place; })[0];
+    return ppage("Fridge", button("btn", "+ Add", function () { stockAddSheet(H.place); }), foodTabs(), strip,
+      h("div", { class: "chips" }, PLACES.map(function (p) { return button("chip", p[1], function () { H.place = p[0]; draw(); }, { "aria-pressed": String(H.place === p[0]) }); })), foodDoor(now_[0], now_[1]));
+  }
+  function fridgeWidget(size) {
+    const list = useFirst();
+    const n = atScreen() ? 5 - H.trim : 5;
+    return wcard("Use soon", button("plus", "+", function () { stockAddSheet(); }, { "aria-label": "Put something in the fridge" }), [
+      list.length ? list.slice(0, n).map(function (x) { return button("trow row", [foodPicture(x, "tiny"), h("span", { class: "grow tname" }, x.name), h("span", { class: "small ftag u-" + x.state }, leftWords(x))], function () { stockSheet(x); }); }) : h("p", { class: "q" }, S.home.stock.length ? "Nothing about to go off." : "Add what's in the fridge and it shows what to use first."),
+      more("Open the fridge", function () { go("fridge"); })]);
+  }
+  async function stockGone(x, how) {
+    await change("POST", "/api/stock/" + x.id + "/gone", { how: how });
+    closeSheet();
+    toastUndo(x.name + (how === "used" ? " used up." : " thrown out."), function () { return change("POST", "/api/stock/" + x.id + "/gone", { how: "back" }); });
+  }
+  function stockSheet(x) {
+    const set = function (body) { return doing(async function () { await change("PATCH", "/api/stock/" + x.id, body); closeSheet(); }); };
+    const why = x.state === "bin" ? "It's past when it's safe to keep. When in doubt, chuck it out." : x.state === "check" ? "It's past its usual time. Look and smell before you use it." : x.state === "old" ? "Still safe if it's stayed frozen, but it won't be as nice." : x.place === "freezer" ? "Frozen food is nicest within about 3 months." : x.guess ? "This is a guess from the sort of food. Add the date on the pack to be sure." : "";
+    const facts = [x.amount, x.since === today() ? "In today" : "In since " + sayDate(x.since), x.opened ? "Opened " + (x.opened === today() ? "today" : sayDate(x.opened)) : null, x.packDate ? (x.packKind === "use" ? "Use by " : "Best before ") + sayDate(x.packDate) : null].filter(Boolean);
+    sheet(x.name, h("div", { class: "row" }, foodPicture(x, "large"), h("div", { class: "grow" }, bigger(leftWords(x), 1.5), freshBar(x), why ? h("p", { class: "small q" }, why) : null)),
+      h("p", { class: "small q" }, facts.join(" · ")),
+      h("div", { class: "pair" }, button("btn wide", "Used it up", doing(function () { return stockGone(x, "used"); })), button("btn2 wide", "Threw it out", doing(function () { return stockGone(x, "binned"); }))),
+      h("div", { class: "chips" }, x.opened || x.place === "freezer" ? null : button("chip tint", "Opened it today", set({ opened: true })), PLACES.filter(function (p) { return p[0] !== x.place; }).map(function (p) { return button("chip tint", "Move to the " + p[0], doing(async function () { await movePlace(x, p[0]); closeSheet(); })); }),
+        button("chip tint", "Add to groceries", doing(async function () { const r = await change("POST", "/api/groceries", { items: x.name }); closeSheet(); toast(r.added ? x.name + " is on the groceries." : "It's already on the list."); })), button("chip tint", "Change it", function () { stockForm(x); })));
+  }
+  function stockForm(x) {
+    const name = h("input", { type: "text", maxlength: 120, required: true, value: x.name, autocomplete: "off" });
+    const amount = h("input", { type: "text", maxlength: 60, value: x.amount || "", autocomplete: "off" });
+    const day_ = h("input", { type: "date", value: x.packDate || "" });
+    const kind = h("select", {}, [["use", "Use by"], ["best", "Best before"]].map(function (k) { return h("option", { value: k[0], selected: k[0] === x.packKind }, k[1]); }));
+    const since = h("input", { type: "date", value: x.since, max: today(), required: true });
+    const opened = h("input", { type: "date", value: x.opened || "", max: today() });
+    sheet("Change it", h("form", { class: "col", onsubmit: doing(async function () {
+      await change("PATCH", "/api/stock/" + x.id, { name: name.value, amount: amount.value, packDate: day_.value || null, packKind: kind.value, since: since.value, opened: opened.value || null });
+      closeSheet();
+    }) }, field("What", name), field("How much", amount), h("div", { class: "pair" }, field("Date on the pack", day_), field("It says", kind)), h("div", { class: "pair" }, field("Went in", since), field("Opened", opened)), h("button", { type: "submit", class: "btn wide" }, "Save")));
+  }
+  function stockAddSheet(place) {
+    let where = place || "";
+    const box = h("textarea", { maxlength: 4000, placeholder: "2L milk\nChicken\nSpinach" });
+    const chips = h("div", { class: "chips" });
+    const paintIt = function () { clear(chips); put(chips, [["", "Usual place"]].concat(PLACES).map(function (p) { return button("chip", p[1], function () { where = p[0]; paintIt(); }, { "aria-pressed": String(where === p[0]) }); })); };
+    paintIt();
+    sheet("Put in", h("form", { class: "col", onsubmit: doing(async function () { const r = await change("POST", "/api/stock", { items: box.value, place: where || undefined }); closeSheet(); toast(plural(r.ids.length, "thing") + " put in."); }) }, field("One on each line, or with commas", box), chips, h("button", { type: "submit", class: "btn wide" }, "Put in")));
+    box.focus();
+  }
+  /** The family's AI reaches the fridge through Tohyee, which it's already connected to. */
+  async function aiFridgeSheet() {
+    const s = await api("GET", "/api/work-share");
+    const flick = function (on) { return doing(async function () { await api("PUT", "/api/work-share", { kitchen: on }); toast(on ? "Your AI can use the fridge." : "Your AI can't see the fridge now."); aiFridgeSheet(); }); };
+    const what = h("p", {}, "It can see and change the fridge and groceries, and see your meals. Nothing else here.");
+    if (s.on) return void sheet("Your AI and the fridge", what, h("p", { class: "small q" }, "It works through Tohyee, for owners and admins there."), button(s.kitchen ? "btn2 wide" : "btn wide", s.kitchen ? "Turn it off" : "Turn it on", flick(!s.kitchen)), s.kitchen ? h("p", { class: "small q" }, "Try asking it: what should we use up tonight? Or send it a photo of your shopping.") : null);
+    sheet("Your AI and the fridge", what, h("p", {}, "It works through Tohyee. Make a key, then in Tohyee open Work photos and paste it there."), button("btn wide", "Make a key", doing(async function () {
+      const key = (await api("POST", "/api/work-share", { kitchen: true })).key;
+      showKey("Your AI and the fridge", key);
+    })));
+  }
 
   /* ---- Meals ---- */
   const SLOTS = [["dinner", "Dinner"], ["lunch", "Lunch"], ["snack", "Snacks"], ["breakfast", "Breakfast"]];
@@ -1601,7 +1705,7 @@
       S.home.meals.length ? [h("p", { class: "small q" }, "Hold one and drag it onto a day. Tap to see it."), tray] : h("p", { class: "q" }, "Add the ones you make most, or paste a recipe link. Then drag them onto days.")];
     const wide = window.innerWidth > window.innerHeight;
     if (atScreen() && wide) return kpage("Meals", h("div", { class: "mealside" }, h("div", { class: "col" }, bar, week), h("div", { class: "col" }, chips, ours)), null);
-    return atScreen() ? kpage("Meals", h("div", { class: "mealpage col" }, bar, week, chips, ours), null) : ppage("Meals", null, bar, week, chips, ours);
+    return atScreen() ? kpage("Meals", h("div", { class: "mealpage col" }, bar, week, chips, ours), null) : ppage("Meals", null, foodTabs(), bar, week, chips, ours);
   }
   /** Something for one meal on one day: a favourite, or just some words. */
   function pickMeal(d, slot) {
@@ -1721,7 +1825,7 @@
   /* ---- The kitchen screen ---- */
   function knav() {
     const alert = S.state.stopped && S.state.stopped.length;
-    const items = [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["lists", "Lists"], ["photo", "Photos"], ["more", alert ? [h("i", { class: "light down" }), " More"] : "More"]];
+    const items = [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["fridge", "Fridge"], ["lists", "Lists"], ["photo", "Photos"], ["more", alert ? [h("i", { class: "light down" }), " More"] : "More"]];
     const inMore = ["cameras", "music", "heat", "business", "server"].indexOf(S.page) >= 0;
     return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (inMore && x[0] === "more") ? "page" : null }); }));
   }
@@ -1911,6 +2015,7 @@
     },
     home: function () { return kpage(greeting(), homeBody(), null, [updateStrip()]); },
     meals: mealsPage,
+    fridge: fridgePage,
     lists: listsPage,
     more: kitchenMore,
     week: function () {
@@ -2059,7 +2164,7 @@
 
   /* ---- Phones ---- */
   function ptabs() {
-    return h("nav", { class: "tabs" }, [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["lists", "Lists"], ["photos", "Photos"], ["more", "More"]].map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
+    return h("nav", { class: "tabs" }, [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["lists", "Lists"], ["photos", "Photos"], ["more", "More"]].map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (S.page === "fridge" && x[0] === "meals") ? "page" : null }); }));
   }
   function ppage(title, action) {
     const main = h("main", { class: "phone col" }, h("div", { class: "row" }, h("h1", { class: "t grow" }, title), action), tohyeeWarning());
@@ -2081,6 +2186,7 @@
       return ppage(h("span", { class: "greet" }, greeting()), [editButton(), button("btn", "+", addSheet, { "aria-label": "Add" })], H.edit ? null : nextStep(), homeBody());
     },
     meals: mealsPage,
+    fridge: fridgePage,
     lists: listsPage,
     week: function () {
       return ppage("Shared calendar", button("btn", "+ Add", function () { eventSheet(null, { date: today() }); }), calendarToolbar(true),
@@ -2103,6 +2209,7 @@
           item("Weather", s.household.place || "Pick your town", placeSheet),
           item("House pictures", s.house ? "Added" : "Your own house on Home", houseSheet),
           item("Work photos in Tohyee", "Let Tohyee show the Work folder", doing(workShareSheet)),
+          item("Your AI and the fridge", "Let it see and update what's in", doing(aiFridgeSheet)),
           item("Tohyee calendar", s.tohyee.linked ? "Linked to " + (s.tohyee.organisation || "Tohyee") : "Not linked", tohyeeSheet),
           item("Tohyee reports", s.reports.linked ? s.reports.picked + " picked" : "Show a report from Analytics", doing(reportsSheet)),
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet),
@@ -3130,18 +3237,20 @@
       h("p", { class: "small q" }, "Leave the address as it is if Tohyee is on the same server. Everyone in that organisation sees family events you add. Events already in BooBooHome stay here."));
   }
   /** A key for Tohyee that only opens the Work folder. It's shown once. */
+  function showKey(title, key) {
+    const box = h("input", { type: "text", readonly: true, value: key });
+    sheet(title, h("p", {}, "In Tohyee, open Work photos and paste this key. Copy it now: it isn't shown again."), field("Key", box),
+      button("btn wide", "Copy", doing(async function () {
+        try { await navigator.clipboard.writeText(key); toast("Copied."); } catch (e) { box.focus(); box.select(); toast("Press and hold the key to copy it."); }
+      })));
+  }
   async function workShareSheet() {
     const s = await api("GET", "/api/work-share");
     const make = async function () {
-      const key = (await api("POST", "/api/work-share", {})).key;
-      const box = h("input", { type: "text", readonly: true, value: key });
-      sheet("Work photos in Tohyee", h("p", {}, "In Tohyee, open Work photos and paste this key. Copy it now: it isn't shown again."), field("Key", box),
-        button("btn wide", "Copy", doing(async function () {
-          try { await navigator.clipboard.writeText(key); toast("Copied."); } catch (e) { box.focus(); box.select(); toast("Press and hold the key to copy it."); }
-        })));
+      showKey("Work photos in Tohyee", (await api("POST", "/api/work-share", {})).key);
     };
     sheet("Work photos in Tohyee", h("p", {}, s.on ? "Tohyee can see the Work folder." + (s.used ? " It last looked " + new Date(s.used).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }) + "." : " It hasn't looked yet.") : "Tohyee can show the photos and videos in Work. It never sees Personal, and can't change anything."),
-      h("p", { class: "small q" }, "Everyone in that Tohyee organisation, apart from farm staff and people who only view reports, can see them."),
+      h("p", { class: "small q" }, "Everyone in that Tohyee organisation, and any AI they connect, can see them. Farm staff and people who only view reports can't."),
       s.on ? button("btn2 wide", "Make a new key", confirming("Tap again: the old key stops", make)) : button("btn wide", "Make a key", doing(make)),
       s.on ? button("btn2 wide", "Stop sharing", confirming("Tap again to stop", async function () { await api("DELETE", "/api/work-share"); closeSheet(); toast("Tohyee can't see them now."); })) : null);
   }

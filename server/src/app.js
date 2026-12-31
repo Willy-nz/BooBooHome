@@ -10,6 +10,8 @@ const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter, addressKey }
 const { makeAuth } = require("./auth");
 const { makeCalendar } = require("./calendar");
 const { makeWorkShare } = require("./work-share");
+const { makeStock } = require("./stock");
+const { makeKitchenAi } = require("./kitchen-ai");
 const { makeReports } = require("./reports");
 const { makeWeather } = require("./weather");
 const { makeHouse } = require("./house");
@@ -25,7 +27,7 @@ const { makeMeals } = require("./meals");
 const { readLayout, FRAME_LAYOUT, PHONE_LAYOUT } = require("./layout");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4" };
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4" };
 const HEADERS = {
   "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin",
@@ -81,6 +83,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
   const lists = makeLists(store);
   const meals = makeMeals(store, { lists, fetchPage });
+  const stock = makeStock(store);
+  const kitchenAi = makeKitchenAi(store, { stock, lists, meals });
   const heat = makeHeat(store, { fetch, find: findHubs, onChange: () => tell("heat") });
   const cameras = makeCameras(store, { ...cameraOptions, onChange: () => tell("cameras"), onBell: (id) => tell(`bell ${id}`) });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
@@ -100,6 +104,9 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       }
     }
   })(publicDir, "/");
+
+  /** The drawings there are for the fridge: "fridge", "freezer", "pantry" and "food/<name>". Anything without one gets a plain icon. */
+  const kitchenArt = [...files.keys()].map((f) => /^\/kitchen\/([a-z/-]+)\.webp$/.exec(f)).filter(Boolean).map((m) => m[1]);
 
   const people = () => store.all("select id, name, kind, colour from people order by sort, id");
   const household = () => ({ colourBy: store.setting("colour_by", "person"), place: (store.setting("place") || {}).name || null });
@@ -280,7 +287,11 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       return changed("events", { ok: true });
     }],
     "GET /api/work-share": ["admin", () => workShare.status()],
-    "POST /api/work-share": ["admin", (c) => workShare.start(c.user.name)],
+    "POST /api/work-share": ["admin", (c) => workShare.start(c.user.name, c.body.kitchen === true ? { kitchen: true } : {})],
+    "PUT /api/work-share": ["admin", (c) => {
+      workShare.setKitchen(c.body.kitchen);
+      return workShare.status();
+    }],
     "DELETE /api/work-share": ["admin", () => {
       workShare.stop();
       return workShare.status();
@@ -327,7 +338,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
     "DELETE /api/cameras/link": ["admin", async () => { const answer = await cameras.unlink(); tell("state"); return answer; }],
 
-    "GET /api/home": ["family", (c) => ({ ...lists.all(c), ...meals.all(), layout: store.setting(layoutOf(c), c.user ? PHONE_LAYOUT : FRAME_LAYOUT), rest: store.setting("home_rest", "home") })],
+    "GET /api/home": ["family", (c) => ({ ...lists.all(c), ...meals.all(), stock: stock.all(), art: kitchenArt, layout: store.setting(layoutOf(c), c.user ? PHONE_LAYOUT : FRAME_LAYOUT), rest: store.setting("home_rest", "home") })],
     "PUT /api/home/layout": ["family", (c) => { store.setSetting(layoutOf(c), readLayout(c.body.layout)); return homeChanged(); }],
     "PUT /api/home/rest": ["house", (c) => { store.setSetting("home_rest", oneOf(c.body.rest, "What it shows", ["home", "photos"])); return homeChanged(); }],
     "POST /api/todos": ["family", (c) => homeChanged(lists.addTodo(c.body, c))],
@@ -338,6 +349,10 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "POST /api/groceries/clear": ["family", () => homeChanged(lists.clearGot())],
     "PATCH /api/groceries/:id": ["family", (c) => homeChanged(lists.changeGrocery(c.params.id, c.body))],
     "DELETE /api/groceries/:id": ["family", (c) => homeChanged(lists.removeGrocery(c.params.id))],
+    "POST /api/stock": ["family", (c) => homeChanged(stock.add(c.body, c.user ? c.user.name : "the kitchen"))],
+    "POST /api/stock/put-away": ["family", (c) => homeChanged(stock.putAway(c.user ? c.user.name : "the kitchen"))],
+    "PATCH /api/stock/:id": ["family", (c) => homeChanged(stock.change(c.params.id, c.body))],
+    "POST /api/stock/:id/gone": ["family", (c) => homeChanged(stock.gone(c.params.id, c.body))],
     "POST /api/habits": ["family", (c) => homeChanged(lists.addHabit(c.body, c))],
     "PATCH /api/habits/:id": ["family", (c) => homeChanged(lists.changeHabit(c.params.id, c.body, c))],
     "POST /api/habits/:id/tick": ["family", (c) => homeChanged(lists.tickHabit(c.params.id, c.body, c))],
@@ -580,7 +595,9 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         const origin = `${secure ? "https" : "http"}://${host}`;
         const url = new URL(request.url, "http://x");
         const reading = request.method === "GET" || request.method === "HEAD";
-        if (!reading && request.headers.origin !== origin) return json(403, { error: "That didn't come from BooBooHome." });
+        // Tohyee's server has a key instead of a cookie, so there's no page to check it came from.
+        const forAi = door === "main" && url.pathname === "/api/kitchen/v1" && (request.method === "GET" || request.method === "POST");
+        if (!reading && !forAi && request.headers.origin !== origin) return json(403, { error: "That didn't come from BooBooHome." });
 
         const cookieName = `${secure ? "__Host-" : ""}booboo${door === "home" ? "-screen" : ""}`;
         const cookies = Object.fromEntries(String(request.headers.cookie || "").split(";").map((p) => p.trim().split(/=(.*)/s).slice(0, 2)));
@@ -652,6 +669,20 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         if (ownIcon) {
           response.writeHead(200, { "content-type": "image/png", "content-length": ownIcon.length, "cache-control": "private, no-store" });
           return response.end(request.method === "HEAD" ? undefined : ownIcon);
+        }
+        // The family's AI, through Tohyee: the fridge and groceries, and only while that's turned on.
+        if (forAi) {
+          workShare.check(request.headers.authorization, c.address);
+          workShare.kitchenOnly();
+          if (reading) return json(200, kitchenAi.view());
+          let asked;
+          try {
+            asked = JSON.parse((await readBody(request, 64 * 1024)).toString("utf8"));
+          } catch (error) {
+            throw error instanceof Problem ? error : new Problem(400, "That didn't come through properly.");
+          }
+          if (!asked || typeof asked !== "object" || Array.isArray(asked)) throw new Problem(400, "That didn't come through properly.");
+          return json(200, homeChanged(kitchenAi.change(asked)));
         }
         // Tohyee's server, looking in the Work folder with its own key (work-share.js). Cookies don't count here.
         const work = door === "main" && reading && /^\/api\/work\/v1\/(?:list|([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original))$/.exec(url.pathname);
