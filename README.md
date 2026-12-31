@@ -60,3 +60,5 @@ docker compose run --rm --no-deps --entrypoint python3 homeassistant -m homeassi
 The last command requires initialization and Docker. CI also attempts a real container startup. Run `docker compose logs homeassistant` to inspect it locally.
 
 BooBooHome is independent of Home Assistant and is not endorsed by it. Home Assistant Core is Apache-2.0 licensed; see the upstream source's licence and this repository's `LICENSE`.
+
+The plain food icons in `server/public/kitchen/plain` are from Google's Noto Emoji, Apache-2.0.

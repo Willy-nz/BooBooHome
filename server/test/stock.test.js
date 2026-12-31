@@ -47,6 +47,7 @@ test("food words find the right sort, and every sort has its own picture name", 
     assert.deepEqual([foodOf(name).art, foodOf(name).place], [art, place], name);
   }
   assert.equal(new Set(FOODS.map((f) => f[0])).size, FOODS.length);
+  for (const art of [...FOODS.map((f) => f[0]), "other"]) assert.ok(fs.existsSync(path.join(__dirname, "..", "public", "kitchen", "plain", `${art}.svg`)), `${art} has no icon`);
   const have = path.join(__dirname, "..", "public", "kitchen", "food");
   if (fs.existsSync(have)) for (const f of fs.readdirSync(have)) assert.ok(f === "other.webp" || FOODS.some((x) => `${x[0]}.webp` === f), `${f} isn't a food's picture`);
 });

@@ -87,6 +87,9 @@ test("the pages keep to what an older photo frame's browser understands", () => 
   assert.deepEqual(names.filter((n, i) => names.indexOf(n) !== i), [], "two functions share a name, so the second would quietly win");
   const css = fs.readFileSync(path.join(dir, "app.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
   assert.doesNotMatch(css, /[;{]gap:|[;{]inset:|:has\(|@container|aspect-ratio/);
+  // Seen on the real frame: its browser squeezed what's in a flex button, and a filter dimmed the cards but not the page behind them.
+  assert.match(css, /\nbutton\{[^}]*align-items:stretch/);
+  assert.doesNotMatch(css, /\.kitchen(\.is-dim)?\{[^}]*filter/);
 });
 
 test("data from the first release opens, with a copy kept from before the change", (t) => {

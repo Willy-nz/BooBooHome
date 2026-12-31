@@ -1,0 +1,2 @@
+Plain food icons, shown until there's a drawing in ../food.
+From Noto Emoji by Google (https://github.com/googlefonts/noto-emoji), Apache License 2.0.

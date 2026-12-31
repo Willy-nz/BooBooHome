@@ -12,6 +12,7 @@
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const S = { state: null, page: "", start: "", month: "", calView: "month", calOnly: "", events: {}, near: null, week: null, monthData: null, weather: null, photos: [], skew: 0, offline: false, sub: null, dim: false };
   const DIM_AFTER = 30000;
+  const NIGHT = [23, 6]; // the kitchen screen dims from 11 pm to 6 am
 
   /* ---- Small helpers ---- */
   function h(tag, props) {
@@ -1407,7 +1408,7 @@
   function photoWidget() {
     const first = currentPhoto();
     if (!first) return h("section", { class: "card kphoto wcard" }, h("p", { class: "q" }, "Photos you pick for the frame show here."), coverButton("Photos"));
-    const box = h("section", { class: "card kphoto wcard", id: "hphoto" }, photoImage("/photos/" + first.id + ".jpg", first.focus));
+    const box = h("section", { class: "card kphoto wcard", id: "hphoto" }, smallPhoto(first));
     box.appendChild(atScreen() ? coverButton("Show photos full screen") : null || h("span"));
     return box;
   }
@@ -1579,7 +1580,8 @@
   function frozen(p) { return p === "freezer" || p === "bar"; }
   function foodTabs() { return h("div", { class: "chips" }, [["meals", "Meals"], ["fridge", "Fridge"]].map(function (x) { return button("chip", x[1], function () { go(x[0]); }, { "aria-pressed": String(S.page === x[0]) }); })); }
   function hasArt(name) { return (S.home.art || []).indexOf(name) >= 0; }
-  function foodPicture(x, cls) { return hasArt("food/" + x.art) ? h("img", { src: "/kitchen/food/" + x.art + ".webp", alt: "", class: "food " + (cls || ""), draggable: "false" }) : h("span", { class: "food " + (cls || ""), "aria-hidden": "true" }, x.icon); }
+  /** Its drawing, or a plain icon until there is one. Pictures, not letters: the frame's Android is too old to have most food emoji. */
+  function foodPicture(x, cls) { return h("img", { src: "/kitchen/" + (hasArt("food/" + x.art) ? "food/" + x.art + ".webp" : "plain/" + x.art + ".svg"), alt: "", class: "food " + (cls || ""), draggable: "false" }); }
   /** What it says about how off something is. A guess always says so. */
   function leftWords(x) {
     if (x.state === "keeps") return "Keeps";
@@ -2119,6 +2121,22 @@
     return b;
   }
   function photoImage(src, focus) { const i = h("img", { src: src, alt: "" }); if (focus && focus.fill) i.style.objectPosition = focus.x + "% " + focus.y + "%"; return i; }
+  /** A photo in Home's small tile. When filling the tile would cut most of it off, all of it shows, on a soft copy of itself. */
+  function smallPhoto(p, then) {
+    const pic = h("div", { class: "spic" });
+    const img = photoImage("/photos/" + p.id + ".jpg", p.focus);
+    img.onload = function () {
+      if (then) then(pic);
+      const box = pic.parentNode;
+      if (!box || !box.clientHeight) return;
+      const r = (img.naturalWidth / img.naturalHeight) / (box.clientWidth / box.clientHeight);
+      if (Math.min(r, 1 / r) > 0.6) return;
+      img.className = "whole";
+      pic.insertBefore(h("img", { src: "/photos/" + p.id + "-b.jpg", alt: "" }), img);
+    };
+    pic.appendChild(img);
+    return pic;
+  }
   function hasBusiness() { return Boolean(S.state.reports.picked || (S.state.tohyee.linked && S.state.tohyee.summary)); }
   function businessName() { return S.state.tohyee.organisation || S.state.reports.organisation || "Business"; }
   function count(value, label) { return h("section", { class: "card" }, bigger(String(value), 2.6), h("p", {}, label)); }
@@ -3561,7 +3579,10 @@
     day = today();
     if (atScreen() && S.state.screen && !dragging) {
       const quiet = Date.now() - lastTouch;
-      if (!over.firstChild && quiet > DIM_AFTER && S.page !== "photo") setDim(true);
+      const hour = now().getHours();
+      const night = hour >= NIGHT[0] || hour < NIGHT[1];
+      if (!night) setDim(false);
+      else if (!over.firstChild && quiet > DIM_AFTER) setDim(true);
       const rest = S.home && S.home.rest === "photos" ? "photo" : "home";
       if (S.page !== rest && quiet > (over.firstChild ? 10 : 3) * 60000) {
         closeSheet();
@@ -3569,7 +3590,6 @@
         S.month = today().slice(0, 8) + "01";
         H.edit = false;
         go(rest);
-        if (rest === "photo") setDim(false);
         loadEvents();
       }
     }
@@ -3581,8 +3601,7 @@
     slide = (slide + 1) % order.length;
     const p = currentPhoto();
     if (holder) return void showPhoto(holder, p);
-    const next = photoImage("/photos/" + p.id + ".jpg", p.focus);
-    next.onload = function () { const old = small.querySelector("img"); if (old) small.replaceChild(next, old); };
+    smallPhoto(p, function (next) { const old = small.querySelector(".spic"); if (old) small.replaceChild(next, old); });
   }, 25000);
   setInterval(function () { if (S.state && (S.state.me || S.state.screen)) load(); }, 10 * 60000);
   load();
