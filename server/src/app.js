@@ -12,6 +12,7 @@ const { makeCalendar } = require("./calendar");
 const { makeWorkShare } = require("./work-share");
 const { makeReports } = require("./reports");
 const { makeWeather } = require("./weather");
+const { makeHouse } = require("./house");
 const { cleanJpeg } = require("./photos");
 const { makeLibrary } = require("./library");
 const { makeUpdates } = require("./updates");
@@ -68,6 +69,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const calendar = makeCalendar(store, { fetch, onChange: () => tell("events") });
   const reports = makeReports(store, { fetch, linkedUrl: () => calendar.tohyee.status().url || null, onChange: () => tell("reports") });
   const weather = makeWeather(store, { fetch, onChange: () => tell("weather") });
+  const house = makeHouse(store);
   const library = makeLibrary(store, { choicesDir, onFrame: () => tell("photos"), onState: () => tell("state") });
   const workShare = makeWorkShare(store, { library });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
@@ -106,8 +108,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), house: house.at(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), house: house.at(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
 
@@ -306,6 +308,12 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       await weather.setPlace(c.body);
       tell("state");
       return { weather: weather.view() };
+    }],
+
+    "DELETE /api/house": ["admin", () => {
+      house.remove();
+      tell("state");
+      return { ok: true };
     }],
 
     /* Photos */
@@ -521,6 +529,28 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           allow("signed");
           if (request.headers["content-type"] !== "image/jpeg") throw new Problem(415, "Photos come as JPEGs.");
           return json(201, { id: library.addToFrame(cleanJpeg(await readBody(request, 6 * 1024 * 1024)), user.name) });
+        }
+        if (url.pathname === "/api/house" && request.method === "POST") {
+          allow("admin");
+          house.save(await readBody(request, house.MAX_FILE));
+          tell("state");
+          return json(200, { house: house.at() });
+        }
+        // The family's own house: only for people signed in here and the linked screen.
+        const home = reading && /^\/house\/(sunny|sunset|night|cloudy|rainy|stormy)\.jpg$/.exec(url.pathname);
+        if (home) {
+          allow("family");
+          const body = house.read(`${home[1]}.jpg`);
+          if (!body) throw new Problem(404, "There's no picture of the house yet.");
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800" });
+          return response.end(request.method === "HEAD" ? undefined : body);
+        }
+        // This address can be reached from the internet, so a phone that isn't signed in gets BooBooHome's ordinary icon.
+        const icon = reading && (user || screen) && /^\/(icon-(?:180|192|512)\.png)$/.exec(url.pathname);
+        const ownIcon = icon && house.read(icon[1]);
+        if (ownIcon) {
+          response.writeHead(200, { "content-type": "image/png", "content-length": ownIcon.length, "cache-control": "private, no-store" });
+          return response.end(request.method === "HEAD" ? undefined : ownIcon);
         }
         // Tohyee's server, looking in the Work folder with its own key (work-share.js). Cookies don't count here.
         const work = door === "main" && reading && /^\/api\/work\/v1\/(?:list|([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original))$/.exec(url.pathname);

@@ -9,3 +9,5 @@ node_modules/
 *.log
 dist/
 frame/out/
+*our-house*.json
+server/public/house/

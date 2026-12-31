@@ -1,6 +1,6 @@
 {
   "name": "booboohome-server",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "private": true,
   "description": "BooBooHome: the family's kitchen screen and phone app, run on their own Windows server",
   "license": "Apache-2.0",

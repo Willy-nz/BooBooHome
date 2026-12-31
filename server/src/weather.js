@@ -2,7 +2,7 @@
 const { Problem, text, today, addDays, wallClock } = require("./util");
 
 /* Weather from Open-Meteo (open-meteo.com, CC BY 4.0, free for a home). It's sent the town's position and nothing else. */
-const DAILY = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max,uv_index_max";
+const DAILY = "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,precipitation_probability_max,wind_gusts_10m_max,uv_index_max,sunrise,sunset";
 
 /** What sort of sky a WMO weather code is, for the picture and the words. */
 function sky(code) {
@@ -54,6 +54,7 @@ function makeWeather(store, { fetch, onChange }) {
       const days = d.time.map((date, i) => ({
         date, sky: sky(d.weather_code[i])[0], words: sky(d.weather_code[i])[1], max: Math.round(d.temperature_2m_max[i]), min: Math.round(d.temperature_2m_min[i]),
         rain: d.precipitation_sum[i] || 0, chance: d.precipitation_probability_max[i] || 0, gust: d.wind_gusts_10m_max[i] || 0, uv: d.uv_index_max[i] || 0,
+        sunrise: (d.sunrise && d.sunrise[i]) || null, sunset: (d.sunset && d.sunset[i]) || null,
       }));
       const hours = w.hourly.time.map((t, i) => ({ date: t.slice(0, 10), hour: +t.slice(11, 13), temp: Math.round(w.hourly.temperature_2m[i]), chance: w.hourly.precipitation_probability[i] || 0, sky: sky(w.hourly.weather_code[i])[0] }));
       if (!days.length || Number.isNaN(days[0].max)) throw new Error("no forecast");
