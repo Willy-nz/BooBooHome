@@ -18,11 +18,16 @@ const { makeLibrary } = require("./library");
 const { makeUpdates } = require("./updates");
 const { makeMusic } = require("./music");
 const { makeMonitor } = require("./monitor");
+const { makeCameras } = require("./cameras");
+const { makeHeat } = require("./heat");
+const { makeLists } = require("./lists");
+const { makeMeals } = require("./meals");
+const { readLayout, FRAME_LAYOUT, PHONE_LAYOUT } = require("./layout");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4" };
 const HEADERS = {
-  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+  "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "no-referrer", "cross-origin-opener-policy": "same-origin", "cross-origin-resource-policy": "same-origin",
   "permissions-policy": "camera=(), microphone=(), geolocation=()",
 };
@@ -56,7 +61,7 @@ function homeAddresses() {
  *   main   127.0.0.1 only. People sign in here: at the server itself, or over https through Tailscale.
  *   home   the home network, plain http. Only a kitchen screen that a parent has linked; nobody can sign in here.
  */
-function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions }) {
+function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs, fetchPage, cameraOptions }) {
   const auth = makeAuth(store);
   const startedAt = Date.now();
   const live = new Set();
@@ -74,6 +79,10 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const workShare = makeWorkShare(store, { library });
   const music = makeMusic(store, { fetch, version, screenPort, sonosOptions, onChange: () => tell("music") });
   const monitor = makeMonitor({ fetch, plex: music.plex, tohyeeUrl: () => calendar.tohyee.status().url, onChange: () => tell("state") });
+  const lists = makeLists(store);
+  const meals = makeMeals(store, { lists, fetchPage });
+  const heat = makeHeat(store, { fetch, find: findHubs, onChange: () => tell("heat") });
+  const cameras = makeCameras(store, { ...cameraOptions, onChange: () => tell("cameras"), onBell: (id) => tell(`bell ${id}`) });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
 
   const pairing = new Map(); // secret hash -> { code, until, token }
@@ -103,13 +112,16 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }
   };
 
+  const linkLimit = new Limiter(40, 10 * 60000);
+  const layoutOf = (c) => (c.user ? `home_layout_user_${c.user.id}` : `home_layout_screen_${c.screen.id}`);
+  const homeChanged = (answer) => { tell("home"); return answer || { ok: true }; };
   /* ---- Routes: "METHOD /path" -> [who may, work]. "anyone", "signed" (a person), "admin", "family" (a person or a linked screen), "house" (an admin or a linked screen). ---- */
   const routes = {
     "GET /api/health": ["anyone", () => ({ ok: true, version })],
     "GET /api/state": ["anyone", (c) => {
       const base = { version, clock: wallClock(), setupNeeded: !auth.hasUsers(), door: c.door };
-      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), house: house.at(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], library: library.summary() };
-      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), house: house.at(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
+      if (c.user) return { ...base, me: auth.publicUser(c.user), people: people(), household: household(), house: house.at(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), cameras: cameras.status(), updateReady: c.user.role === "admin" && updates.ready(), stopped: c.user.role === "admin" ? monitor.stopped() : [], screens: c.user.role === "admin" ? store.get("select count(*) as n from screens").n : 0, library: library.summary() };
+      if (c.screen) return { ...base, screen: { id: c.screen.id, name: c.screen.name, theme: c.screen.theme }, people: people(), household: household(), house: house.at(), tohyee: calendar.tohyee.status(), reports: reports.status(), music: music.status(), heat: heat.status(), cameras: cameras.status(), updateReady: updates.ready(), stopped: monitor.stopped() };
       return base;
     }],
 
@@ -179,6 +191,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "DELETE /api/logins/:id": ["admin", (c) => {
       if (Number(c.params.id) === c.user.id) throw new Problem(400, "You can't remove your own login.");
       if (!store.run("delete from users where id = ?", c.params.id).changes) throw new Problem(404, "That login has already been removed.");
+      store.setSetting(`home_layout_user_${Number(c.params.id)}`, null);
       dropClients((client) => client.userId === Number(c.params.id));
       return { ok: true };
     }],
@@ -298,6 +311,74 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       return { ok: true };
     }],
 
+    /* Home: its widgets, to-dos, things due, groceries, habits and meals. All of it is for the whole family, from phones and the kitchen screen. */
+    /* The Eufy cameras */
+    "GET /api/cameras": ["family", () => cameras.all()],
+    "POST /api/cameras/link": ["admin", async (c) => {
+      if (!linkLimit.take(`eufy ${c.user.id}`)) throw new Problem(429, "Too many tries. Wait ten minutes, then try again.");
+      const answer = await cameras.link(c.body);
+      if (answer.linked) tell("state");
+      return answer;
+    }],
+    "POST /api/cameras/answer": ["admin", async (c) => {
+      const answer = await cameras.answer(c.body);
+      if (answer.linked) tell("state");
+      return answer;
+    }],
+    "DELETE /api/cameras/link": ["admin", async () => { const answer = await cameras.unlink(); tell("state"); return answer; }],
+
+    "GET /api/home": ["family", (c) => ({ ...lists.all(c), ...meals.all(), layout: store.setting(layoutOf(c), c.user ? PHONE_LAYOUT : FRAME_LAYOUT), rest: store.setting("home_rest", "home") })],
+    "PUT /api/home/layout": ["family", (c) => { store.setSetting(layoutOf(c), readLayout(c.body.layout)); return homeChanged(); }],
+    "PUT /api/home/rest": ["house", (c) => { store.setSetting("home_rest", oneOf(c.body.rest, "What it shows", ["home", "photos"])); return homeChanged(); }],
+    "POST /api/todos": ["family", (c) => homeChanged(lists.addTodo(c.body, c))],
+    "PATCH /api/todos/:id": ["family", (c) => homeChanged(lists.changeTodo(c.params.id, c.body, c))],
+    "POST /api/todos/:id/tick": ["family", (c) => homeChanged(lists.tickTodo(c.params.id, c.body, c))],
+    "DELETE /api/todos/:id": ["family", (c) => homeChanged(lists.removeTodo(c.params.id, c))],
+    "POST /api/groceries": ["family", (c) => homeChanged(lists.addGroceries(c.body, c))],
+    "POST /api/groceries/clear": ["family", () => homeChanged(lists.clearGot())],
+    "PATCH /api/groceries/:id": ["family", (c) => homeChanged(lists.changeGrocery(c.params.id, c.body))],
+    "DELETE /api/groceries/:id": ["family", (c) => homeChanged(lists.removeGrocery(c.params.id))],
+    "POST /api/habits": ["family", (c) => homeChanged(lists.addHabit(c.body, c))],
+    "PATCH /api/habits/:id": ["family", (c) => homeChanged(lists.changeHabit(c.params.id, c.body, c))],
+    "POST /api/habits/:id/tick": ["family", (c) => homeChanged(lists.tickHabit(c.params.id, c.body, c))],
+    "DELETE /api/habits/:id": ["family", (c) => homeChanged(lists.removeHabit(c.params.id, c))],
+    "POST /api/meals": ["family", (c) => homeChanged(meals.add(c.body))],
+    "POST /api/meals/link": ["signed", async (c) => {
+      if (!linkLimit.take(String(c.user.id))) throw new Problem(429, "That's a lot of links at once. Try again in ten minutes.");
+      return homeChanged(await meals.fromLink(c.body));
+    }],
+    "PATCH /api/meals/:id": ["family", (c) => homeChanged(meals.change(c.params.id, c.body))],
+    "DELETE /api/meals/:id": ["family", (c) => homeChanged(meals.remove(c.params.id))],
+    "POST /api/plan": ["family", (c) => homeChanged(meals.plan(c.body))],
+    "POST /api/plan/move": ["family", (c) => homeChanged(meals.move(c.body))],
+    "POST /api/plan/shop": ["family", (c) => homeChanged(meals.shop(c.body, c))],
+
+    /* Heat pumps. Anyone in the family can press the buttons; the rules for following the weather are for admins. */
+    "GET /api/heat": ["family", () => heat.view()],
+    "POST /api/heat": ["family", async (c) => {
+      await heat.set(c.body);
+      return heat.view();
+    }],
+    "POST /api/heat/auto": ["family", async (c) => {
+      await heat.auto({ id: c.body.id, on: c.body.on });
+      return heat.view();
+    }],
+    "PUT /api/heat/rule": ["admin", async (c) => {
+      await heat.auto({ id: c.body.id, on: true, rule: c.body.rule || {} });
+      return heat.view();
+    }],
+    "POST /api/heat/find": ["admin", async () => ({ hubs: (await heat.find()).map((x) => ({ address: x.address, model: x.model, ready: x.ready })) })],
+    "POST /api/heat/link": ["admin", async (c) => {
+      const r = await heat.link(c.body);
+      tell("state");
+      return r;
+    }],
+    "DELETE /api/heat": ["admin", () => {
+      heat.unlink();
+      tell("state");
+      return { ok: true };
+    }],
+
     /* Weather */
     "GET /api/weather": ["family", () => {
       weather.poll();
@@ -317,12 +398,32 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
 
     /* Photos */
-    "GET /api/photos": ["family", () => ({ photos: library.frame() })],
+    "GET /api/photos": ["family", (c) => {
+      // The kitchen screen says what shape it is, so phones can show how a photo will sit on it.
+      const [w, h] = [Number(c.query.get("w")), Number(c.query.get("h"))];
+      if (c.screen && w > 200 && h > 200 && w < 10000 && h < 10000) {
+        const shape = Math.round((w / h) * 1000) / 1000;
+        if (store.setting("frame_shape") !== shape) store.setSetting("frame_shape", shape);
+      }
+      return { photos: library.frame(), shape: store.setting("frame_shape", 0.563) };
+    }],
     "DELETE /api/photos/:id": ["signed", async (c) => {
       await library.takeOff(c.params.id);
       return { ok: true };
     }],
-    "GET /api/library": ["signed", (c) => ({ ...library.list(c.query.get("folder"), c.query.get("before")), about: library.summary() })],
+    "GET /api/library": ["signed", (c) => ({ ...library.list(c.query.get("folder"), c.query.get("before"), { only: c.query.get("only"), album: c.query.get("album"), month: c.query.get("month") }), about: library.summary() })],
+    "GET /api/library/shape": ["signed", (c) => library.shape(c.query.get("folder"))],
+    "GET /api/library/next": ["signed", (c) => ({ items: library.next(c.query.get("folder"), c.query.get("what")) })],
+    "POST /api/library/have": ["signed", (c) => ({ have: library.have(c.body) })],
+    // Deleting is for good, so it's only for admins.
+    "POST /api/library/many": ["signed", (c) => {
+      if (c.body.do === "delete" && c.user.role !== "admin") throw new Problem(403, "Only an admin login can delete photos.");
+      return library.many(c.body, c.user);
+    }],
+    "POST /api/library/:id/focus": ["signed", (c) => {
+      library.setFocus(c.params.id, c.body);
+      return { ok: true };
+    }],
     "POST /api/library/start": ["signed", (c) => library.startSending(c.body, c.user)],
     "POST /api/library/finish": ["signed", (c) => library.finishSending(c.body.key, c.user)],
     "POST /api/library/:id/frame": ["signed", async (c) => {
@@ -588,6 +689,32 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           allow("signed");
           return json(200, library.takePiece(piece[1], Number(url.searchParams.get("at")), await readBody(request, library.CHUNK), user));
         }
+        const poster = request.method === "POST" && /^\/api\/library\/([0-9a-f-]{36})\/poster$/.exec(url.pathname);
+        if (poster) {
+          allow("signed");
+          await library.setPoster(poster[1], await readBody(request, 2 * 1024 * 1024));
+          return json(200, { ok: true });
+        }
+        const mealPicture = /^\/api\/meals\/(\d{1,9})\/picture$/.exec(url.pathname);
+        if (mealPicture && request.method === "POST") {
+          allow("family");
+          await meals.setPicture(mealPicture[1], await readBody(request, 12 * 1024 * 1024));
+          return json(200, homeChanged());
+        }
+        if (mealPicture && reading) {
+          allow("family");
+          const body = await meals.picture(mealPicture[1]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800" });
+          return response.end(request.method === "HEAD" ? undefined : body);
+        }
+        const camera = reading && /^\/api\/cameras\/([0-9a-f]{12})\/(picture|live)$/.exec(url.pathname);
+        if (camera) {
+          allow("family");
+          if (camera[2] === "live") return request.method === "HEAD" ? json(405, { error: "BooBooHome doesn't have that." }) : await cameras.live(camera[1], response);
+          const body = await cameras.picture(camera[1]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=86400" });
+          return response.end(request.method === "HEAD" ? undefined : body);
+        }
         const kept = reading && /^\/library\/([0-9a-f-]{36})\/(s\.jpg|l\.jpg|original)$/.exec(url.pathname);
         if (kept) {
           allow("signed");
@@ -596,10 +723,10 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=86400" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }
-        const picture = /^\/photos\/([0-9a-f-]{36})\.jpg$/.exec(url.pathname);
+        const picture = /^\/photos\/([0-9a-f-]{36})(-b)?\.jpg$/.exec(url.pathname);
         if (picture && reading) {
           allow("family");
-          const body = await library.preview(picture[1], "l", { frameOnly: true });
+          const body = await library.preview(picture[1], picture[2] ? "b" : "l", { frameOnly: true });
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=604800, immutable" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }
@@ -663,6 +790,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       if (live.size) reports.poll();
     }, 25000),
     setInterval(() => weather.poll(), 5 * 60000),
+    setInterval(() => heat.tick().catch((error) => console.log(`Heat pumps: ${error.message}`)), 60000),
     setInterval(() => updates.poll(), 30 * 60000),
   ];
   for (const t of timers) t.unref();
@@ -672,6 +800,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     calendar,
     reports,
     weather,
+    heat,
+    cameras,
     updates,
     monitor,
     library,
@@ -682,6 +812,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
       timers.forEach(clearInterval);
       monitor.close();
       library.close();
+      cameras.close();
       dropClients(() => true);
     },
   };

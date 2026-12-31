@@ -56,6 +56,7 @@ setInterval(backUp, 3600000).unref();
 app.weather.poll();
 app.updates.poll();
 app.music.warm();
+app.cameras.start();
 app.monitor.poll();
 app.library.look();
 setInterval(() => app.updates.tidy(), 5000).unref();

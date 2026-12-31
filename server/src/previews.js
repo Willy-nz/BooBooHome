@@ -6,7 +6,7 @@ const { Problem } = require("./util");
 const { cleanJpeg } = require("./photos");
 
 /* Smaller pictures for screens, made once and kept. iPhone's HEIC photos go through heic-worker.js first. */
-const SIZES = { s: [480, 74], l: [1920, 84] };
+const SIZES = { s: [480, 74], l: [1920, 84], b: [48, 60] }; // b: a soft backdrop, for behind a photo that doesn't fill the screen
 const BIGGEST = 250 * 1024 * 1024;
 let sharp = null;
 function tool() {
@@ -78,12 +78,12 @@ function makePreviews(dir) {
         const raw = await openHeic(data);
         picture = tool()(Buffer.from(raw.data), { raw: { width: raw.width, height: raw.height, channels: 4 } });
       } else picture = tool()(data, { failOn: "none" }).rotate();
-      const out = await picture.flatten({ background: "#ffffff" }).resize(side, side, { fit: "inside", withoutEnlargement: true }).toColourspace("srgb").jpeg({ quality, mozjpeg: false }).toBuffer();
+      const out = await picture.flatten({ background: "#ffffff" }).resize(side, side, { fit: "inside", withoutEnlargement: true }).blur(size === "b" ? 3 : false).toColourspace("srgb").jpeg({ quality, mozjpeg: false }).toBuffer();
       await fs.promises.writeFile(`${to}.part`, out);
       await fs.promises.rename(`${to}.part`, to);
       return out;
     } catch (error) {
-      if (data.length < 6 * 1024 * 1024) try { return cleanJpeg(data); } catch { /* not a JPEG either */ }
+      if (data.length < 6 * 1024 * 1024 && size !== "b") try { return cleanJpeg(data); } catch { /* not a JPEG either */ }
       throw error;
     }
   }
@@ -102,6 +102,13 @@ function makePreviews(dir) {
         throw new Problem(error.code === "ENOENT" ? 404 : 415, "BooBooHome can't show that one here, but it's safe in its folder.");
       }
     },
+    /** A video's picture, made by a phone from the video itself. */
+    async setPoster(id, data) {
+      const out = await tool()(data, { failOn: "error", limitInputPixels: 20e6 }).flatten({ background: "#000000" }).resize(960, 960, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer().catch(() => null);
+      if (!out) throw new Problem(415, "That picture couldn't be read.");
+      await fs.promises.writeFile(path.join(dir, `${id}-poster.jpg`), out);
+    },
+    poster: (id) => fs.promises.readFile(path.join(dir, `${id}-poster.jpg`)).catch(() => null),
     forget(id) {
       fs.promises.readdir(dir).then((all) => Promise.all(all.filter((f) => f.startsWith(id)).map((f) => fs.promises.rm(path.join(dir, f), { force: true })))).catch(() => {});
     },

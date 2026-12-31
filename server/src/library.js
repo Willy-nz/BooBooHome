@@ -33,6 +33,14 @@ function safeName(input) {
   return stem + end;
 }
 
+const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/; // these folders are made by date; any other folder in Work or Personal is an album
+/** An album is a folder, so its name has to be one Windows accepts. */
+function albumName(input) {
+  const name = text(input, "The album's name", { max: 60 }).normalize("NFC").replace(/[\u0000-\u001f<>:"/\\|?*\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, " ").replace(/\s+/g, " ").replace(/^[. ]+|[. ]+$/g, "");
+  if (!name || MONTH.test(name) || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name.split(".")[0])) throw new Problem(400, "Pick a different name for the album.");
+  return name;
+}
+
 /** When a photo was taken, from the details cameras put near the start of the file. Null when it doesn't say. */
 function takenFrom(head) {
   for (let from = 0; ; ) {
@@ -169,20 +177,22 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
         const modified = Math.round(stat.mtimeMs);
         if (!row) fresh.push({ folder, path: at, bytes: stat.size, modified });
         else if (row.bytes !== stat.size || Math.abs(row.modified - modified) > 2100) {
-          store.run("update library set bytes = ?, modified = ? where id = ?", stat.size, modified, row.id);
+          store.run("update library set bytes = ?, modified = ?, poster = 0 where id = ?", stat.size, modified, row.id);
           previews.forget(row.id);
         }
       }
     }
     // The drive went away part way: what looked missing isn't.
     if (!thereAt(here)) return;
-    const gone = [...known.values()];
+    // Only those still noted where they were: some may have been moved or deleted from a phone while this was looking.
+    const still = (g) => { const r = store.get("select path from library where id = ?", g.id); return Boolean(r) && r.path === g.path; };
+    const gone = [...known.values()].filter(still);
     let frameChanged = false;
     for (const f of fresh) {
       if (closed || root() !== here) return;
       if (store.get("select 1 as x from library where path = ?", f.path)) continue; // came in while this was looking
       // Moved or renamed with Windows: still the same photo.
-      const same = gone.findIndex((g) => g.bytes === f.bytes && Math.abs(g.modified - f.modified) <= 2100 && !exists(full(g.path)));
+      const same = gone.findIndex((g) => still(g) && g.bytes === f.bytes && Math.abs(g.modified - f.modified) <= 2100 && !exists(full(g.path)));
       frameChanged = frameChanged || f.folder === "frame";
       if (same >= 0) {
         const [was] = gone.splice(same, 1);
@@ -194,7 +204,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       remember({ ...f, id: crypto.randomUUID(), name: path.basename(f.path), kind: kindOf(f.path), taken });
     }
     for (const g of gone) {
-      if (exists(full(g.path))) continue;
+      if (!still(g) || exists(full(g.path))) continue;
       frameChanged = frameChanged || g.path.startsWith("Frame/");
       store.run("delete from library where id = ?", g.id);
       previews.forget(g.id);
@@ -232,7 +242,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
   };
 
   /* ---- The frame ---- */
-  async function setFrame(id, on, by) {
+  async function setFrame(id, on, by, quiet = false) {
     const row = get(id);
     if (row.folder === "frame") throw new Problem(400, "That one is the frame's own copy.");
     if (row.kind !== "photo") throw new Problem(400, "The frame only shows photos, not videos.");
@@ -242,8 +252,85 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       await copyInside(row, "frame", { source: row.id, addedBy: by });
     }
     if (!on) for (const f of now) await takeOff(f);
+    if (!quiet) onFrame();
+  }
+  /* ---- Sorting ---- */
+  function needStill() {
+    needPlace();
+    if (moving) throw new Problem(503, "The photos are moving to their new place just now. Try again when that's done.", "moving");
+  }
+  /** The folder a photo goes in: an album (spelled the way it already is, if there is one) or the month it was taken. */
+  function dirFor(folder, album, taken) {
+    const top = path.join(root(), FOLDERS[folder]);
+    if (!album) return path.join(top, month(taken));
+    const there = fs.readdirSync(top, { withFileTypes: true }).find((e) => e.isDirectory() && e.name.toLowerCase() === album.toLowerCase());
+    return path.join(top, there ? there.name : album);
+  }
+  function moveOne(row, folder, album) {
+    const dir = dirFor(folder, album, row.taken);
+    const from = full(row.path);
+    if (samePlace(path.dirname(from), dir)) return;
+    if (!exists(from)) throw new Problem(404, "That photo isn't there any more.");
+    fs.mkdirSync(dir, { recursive: true });
+    const to = freeName(dir, path.basename(row.path));
+    fs.renameSync(from, to);
+    store.run("update library set path = ?, folder = ?, name = ? where id = ?", relative(to), folder, path.basename(to), row.id);
+  }
+  /** Deletes a photo or video for good, from here and the frame. The second copy keeps its own. */
+  function deleteOne(row) {
+    fs.rmSync(full(row.path), { force: true });
+    for (const f of store.all("select * from library where folder = 'frame' and source = ?", row.id)) {
+      fs.rmSync(full(f.path), { force: true });
+      store.run("delete from library where id = ?", f.id);
+      previews.forget(f.id);
+    }
+    store.run("delete from library where id = ?", row.id);
+    previews.forget(row.id);
+  }
+  /** The same thing to many photos. Says how many it did, and which it couldn't. */
+  async function many(input, user) {
+    needStill();
+    const what = oneOf(input.do, "What to do", ["frame", "unframe", "move", "keep", "pass", "unsort", "delete"]);
+    if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 500 || !input.ids.every((x) => typeof x === "string" && /^[0-9a-f-]{36}$/.test(x))) throw new Problem(400, "Choose some photos first (up to 500 at a time).");
+    const folder = what === "move" ? oneOf(input.folder, "Where it goes", ["work", "personal"]) : null;
+    const album = what === "move" && input.album ? albumName(input.album) : null;
+    const done = [];
+    const missed = [];
+    for (const id of new Set(input.ids)) {
+      try {
+        const row = get(id);
+        if (row.folder === "frame") throw new Problem(400, "That one is the frame's own copy.");
+        if (what === "frame") {
+          if (row.kind === "video") throw new Problem(400, "The frame only shows photos, not videos.");
+          await setFrame(id, true, user.name, true);
+        } else if (what === "unframe") await setFrame(id, false, user.name, true);
+        else if (what === "move") moveOne(row, folder, album);
+        else if (what === "delete") deleteOne(row);
+        else if (what === "unsort") store.run("update library set kept_at = null, passed_at = null where id = ?", id);
+        else store.run(`update library set ${what === "keep" ? "kept_at" : "passed_at"} = ? where id = ?`, Date.now(), id);
+        done.push(id);
+      } catch (error) {
+        if (!(error instanceof Problem)) console.error(`Photos (${what}):`, error.message);
+        missed.push({ id, why: error instanceof Problem ? error.message : "That one is being used by something else. Try again in a minute." });
+      }
+    }
+    if (["frame", "unframe", "delete"].includes(what)) onFrame();
+    return { done, missed };
+  }
+  /** How a photo sits on the frame: which part to keep in view, and whether it fills the screen. Null puts it back to automatic. */
+  function setFocus(id, input) {
+    let row = get(id);
+    if (row.folder === "frame" && row.source) row = store.get("select * from library where id = ?", row.source) || row;
+    const part = (n) => { if (typeof n !== "number" || !(n >= 0 && n <= 100)) throw new Problem(400, "Pick a spot on the photo."); return Math.round(n); };
+    store.run("update library set focus = ? where id = ?", input.fill === undefined ? null : JSON.stringify(input.fill ? { fill: true, x: part(input.x), y: part(input.y) } : { fill: false }), row.id);
     onFrame();
   }
+  const FROM = `l.id, l.kind, l.taken, l.name, l.path, l.bytes, l.poster, l.focus, l.added_by as addedBy, exists (select 1 from library f where f.folder = 'frame' and f.source = l.id) as onFrame from library l`;
+  const ON = "exists (select 1 from library f where f.folder = 'frame' and f.source = l.id)";
+  const albumOf = (at) => { const p = at.split("/"); return p.length > 2 && !MONTH.test(p[1]) ? p[1] : null; };
+  const show = ({ path: at, focus, ...r }) => ({ ...r, onFrame: Boolean(r.onFrame), poster: Boolean(r.poster), album: albumOf(at), focus: focus ? JSON.parse(focus) : null });
+  const isScreen = "lower(l.name) like '%.png'";
+
   /** Takes a photo off the frame. If the frame's copy is the only one, it goes to Personal instead of being lost. */
   async function takeOff(f) {
     if (place() && thereAt(root())) {
@@ -268,6 +355,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     const size = Number(input.size);
     if (!Number.isSafeInteger(size) || size < 1) throw new Problem(400, "That file is empty.");
     if (size > BIGGEST) throw new Problem(413, "That video is too big to send from here. Copy it to the server's folder with a computer.");
+    const album = input.album ? albumName(input.album) : null;
     const taken = Number(input.taken) > 0 && Number(input.taken) < Date.now() + 86400000 ? Math.round(Number(input.taken)) : Date.now();
     const frame = input.frame === true && kind === "photo";
     const have = store.get("select id, path from library where folder = ? and bytes = ? and name = ? collate nocase", folder, size, name);
@@ -286,7 +374,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       at = 0;
     }
     if (sending.size > 200) sending.delete(sending.keys().next().value);
-    sending.set(key, { part, folder, name, size, taken, frame, by: user.name, user: user.id, finishing: null });
+    sending.set(key, { part, folder, album, name, size, taken, frame, by: user.name, user: user.id, finishing: null });
     return { key, at };
   }
   const sent = (key, user) => {
@@ -317,7 +405,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       return { id: twin, have: true };
     }
     const taken = (await readHead(s.part).then(takenFrom).catch(() => null)) || s.taken;
-    const dir = path.join(root(), FOLDERS[s.folder], month(taken));
+    const dir = dirFor(s.folder, s.album, taken);
     fs.mkdirSync(dir, { recursive: true });
     fs.utimesSync(s.part, new Date(), new Date(taken));
     const to = freeName(dir, s.name);
@@ -447,8 +535,9 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
   timers.forEach((t) => t.unref());
 
   return {
-    CHUNK, look: lookOnce, readChoices, copyNow, startSending, takePiece, finishSending, setFrame,
-    frame: () => store.all("select id, added_at as addedAt, added_by as addedBy from library where folder = 'frame' and kind = 'photo' order by added_at desc, id"),
+    CHUNK, look: lookOnce, readChoices, copyNow, startSending, takePiece, finishSending, setFrame, many, setFocus,
+    frame: () => store.all(`select f.id, f.source, f.name, f.taken, f.added_at as addedAt, f.added_by as addedBy, coalesce(o.focus, f.focus) as focus
+      from library f left join library o on o.id = f.source where f.folder = 'frame' and f.kind = 'photo' order by f.added_at desc, f.id`).map((f) => ({ ...f, focus: f.focus ? JSON.parse(f.focus) : null })),
     /** A photo straight to the frame, before a place has been chosen. */
     addToFrame(data, by) {
       const to = freeName(path.join(root(), "Frame"), `Frame photo ${today()}.jpg`);
@@ -465,22 +554,75 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       await takeOff(f);
       onFrame();
     },
-    list(folder, before) {
+    /** only: "photo", "video", "frame", "screens"; album: a folder's name; month: "2026-12", to start from there. */
+    list(folder, before, { only = null, album = null, month: from = null } = {}) {
       oneOf(folder, "Which photos", ["work", "personal"]);
+      const where = { photo: "l.kind = 'photo'", video: "l.kind = 'video'", frame: ON, screens: isScreen };
+      if (only) oneOf(only, "Which ones", Object.keys(where));
+      const inside = album ? `${FOLDERS[folder]}/${albumName(album)}/` : "";
+      if (from && !MONTH.test(from)) throw new Problem(400, "Pick a month.");
+      if (from && !before) before = `${new Date(+from.slice(0, 4), +from.slice(5, 7), 1).getTime()}_00000000-0000-0000-0000-000000000000`;
       const [taken, id] = /^\d+_[0-9a-f-]{36}$/.test(before || "") ? before.split("_") : [String(Number.MAX_SAFE_INTEGER), "~"];
       const rows = store.all(
-        `select l.id, l.kind, l.taken, l.name, l.bytes, l.added_by as addedBy, exists (select 1 from library f where f.folder = 'frame' and f.source = l.id) as onFrame
-         from library l where l.folder = ? and (l.taken < ? or (l.taken = ? and l.id < ?)) order by l.taken desc, l.id desc limit ?`,
-        folder, Number(taken), Number(taken), id, PAGE + 1,
+        `select ${FROM} where l.folder = ? and (l.taken < ? or (l.taken = ? and l.id < ?)) and (? = '' or substr(l.path, 1, ?) = ? collate nocase) ${only ? `and ${where[only]}` : ""} order by l.taken desc, l.id desc limit ?`,
+        folder, Number(taken), Number(taken), id, inside, inside.length, inside, PAGE + 1,
       );
-      const items = rows.slice(0, PAGE).map((r) => ({ ...r, onFrame: Boolean(r.onFrame) }));
+      const items = rows.slice(0, PAGE).map(show);
       return { items, more: rows.length > PAGE ? `${items[PAGE - 1].taken}_${items[PAGE - 1].id}` : null };
+    },
+    /** The months and albums in a folder, with how many are in each, and how many haven't been sorted yet. */
+    shape(folder) {
+      oneOf(folder, "Which photos", ["work", "personal"]);
+      const months = new Map();
+      const albums = new Map();
+      let screens = 0;
+      let unpicked = 0;
+      for (const r of store.all(`select l.path, l.taken, l.kept_at, l.name, l.kind, l.passed_at, ${ON} as f from library l where l.folder = ? order by l.taken desc`, folder)) {
+        const m = month(r.taken);
+        const now = months.get(m) || { month: m, n: 0, left: 0 };
+        now.n += 1;
+        if (!r.kept_at) now.left += 1;
+        months.set(m, now);
+        const a = albumOf(r.path);
+        if (a) albums.set(a, (albums.get(a) || 0) + 1);
+        if (!r.kept_at && /\.png$/i.test(r.name)) screens += 1;
+        if (r.kind === "photo" && !r.f && !r.passed_at && !/\.png$/i.test(r.name)) unpicked += 1;
+      }
+      return { months: [...months.values()], albums: [...albums].map(([name, n]) => ({ name, n })).sort((a, b) => a.name.localeCompare(b.name)), screens, unpicked };
+    },
+    /** The next few to go through. what: a month, "screens", "any", or "frame" (choosing for the kitchen screen). */
+    next(folder, what) {
+      oneOf(folder, "Which photos", ["work", "personal"]);
+      const rows = what === "frame"
+        ? store.all(`select ${FROM} where l.folder = ? and l.kind = 'photo' and l.passed_at is null and not ${isScreen} and not ${ON} order by l.taken desc, l.id desc limit 20`, folder)
+        : MONTH.test(what || "")
+          ? store.all(`select ${FROM} where l.folder = ? and l.kept_at is null and l.taken >= ? and l.taken < ? order by l.taken, l.id limit 20`, folder, new Date(+what.slice(0, 4), +what.slice(5, 7) - 1, 1).getTime(), new Date(+what.slice(0, 4), +what.slice(5, 7), 1).getTime())
+          : store.all(`select ${FROM} where l.folder = ? and l.kept_at is null ${oneOf(what, "What to sort", ["any", "screens"]) === "screens" ? `and ${isScreen}` : ""} order by l.taken desc, l.id desc limit 20`, folder);
+      return rows.map(show);
+    },
+    /** Which of these a phone has picked are already here, by name and size. */
+    have(input) {
+      const folder = oneOf(input.folder, "Where it goes", ["work", "personal"]);
+      if (!Array.isArray(input.files) || input.files.length > 5000) throw new Problem(400, "Pick fewer at a time.");
+      return input.files.map((f) => Boolean(f && typeof f.name === "string" && Number.isSafeInteger(f.size) && store.get("select 1 as x from library where folder = ? and bytes = ? and name = ? collate nocase", folder, f.size, safeName(f.name))));
+    },
+    async setPoster(id, data) {
+      const row = get(id);
+      if (row.kind !== "video") throw new Problem(400, "Only videos need a picture.");
+      if (row.poster) return;
+      await previews.setPoster(id, data);
+      store.run("update library set poster = 1 where id = ?", id);
     },
     /** A picture of it to show: "s" for the grid, "l" for a whole screen. Never holds where it was taken. */
     async preview(id, size, { frameOnly = false } = {}) {
       const row = get(id);
       if (frameOnly && row.folder !== "frame") throw new Problem(404, "That photo isn't there any more.");
-      if (row.kind !== "photo") throw new Problem(404, "There's no picture of that video.");
+      if (row.kind !== "photo") {
+        const poster = row.poster && (await previews.poster(id));
+        if (poster) return poster;
+        if (row.poster) store.run("update library set poster = 0 where id = ?", id);
+        throw new Problem(404, "There's no picture of that video yet.");
+      }
       return previews.get(row, full(row.path), size);
     },
     original(id) {

@@ -280,3 +280,130 @@ test("a long list comes a page at a time without missing any", async (t) => {
   } while (before);
   assert.deepEqual([seen.size, pages], [200, 3]);
 });
+
+/* Sorting: many at once, albums, tidying up, and how they sit on the frame. */
+const other = (n) => sharp({ create: { width: 60 + n, height: 40, channels: 3, background: { r: n * 9, g: 90, b: 40 } } }).jpeg().toBuffer();
+async function some(house_, n = 4) {
+  const ids = [];
+  for (let i = 0; i < n; i += 1) ids.push((await house_.send(await other(i), { name: `P${i}.jpg`, taken: Date.UTC(2025, 5, 10 + i) })).data.id);
+  return ids;
+}
+
+test("many photos can be put on the frame, moved and put in an album at once, and stay ordinary files", async (t) => {
+  const x = await house(t);
+  const { b, app, files } = x;
+  const ids = await some(x);
+  const all = (body) => b.post("/api/library/many", body);
+  assert.deepEqual((await all({ do: "frame", ids })).data.done, ids);
+  assert.equal(app.library.frame().length, 4);
+  assert.deepEqual((await all({ do: "move", ids: ids.slice(0, 2), folder: "work", album: " Rings / new " })).data.done, ids.slice(0, 2));
+  assert.deepEqual(files().filter((f) => f.startsWith("Work")), ["Work/Rings new/P0.jpg", "Work/Rings new/P1.jpg"]);
+  assert.equal((await b.get("/api/library?folder=work")).data.items.every((i) => i.onFrame && i.album === "Rings new"), true, "still on the frame after moving");
+  assert.deepEqual((await b.get("/api/library/shape?folder=work")).data.albums, [{ name: "Rings new", n: 2 }]);
+  assert.equal((await b.get("/api/library?folder=work&album=rings%20new")).data.items.length, 2);
+  assert.equal((await b.get("/api/library?folder=work&album=Ring")).data.items.length, 0);
+  // The next look at the folders mustn't take a moved photo for a new one, or for one that's gone.
+  await app.library.look();
+  assert.deepEqual((await b.get("/api/library?folder=work")).data.items.map((i) => i.id).sort(), ids.slice(0, 2).sort());
+  await all({ do: "move", ids: [ids[0]], folder: "work" });
+  assert.ok(files().includes("Work/2025-06/P0.jpg"));
+  await all({ do: "unframe", ids });
+  assert.equal(app.library.frame().length, 0);
+  for (const album of ["2025-06", "..", "con", "/"]) assert.equal((await all({ do: "move", ids: [ids[0]], folder: "work", album })).status, 400, album);
+  for (const bad of [{ do: "burn", ids }, { do: "keep", ids: [] }, { do: "keep", ids: ["../x"] }, { do: "move", ids, folder: "frame" }]) assert.equal((await all(bad)).status, 400);
+});
+
+test("moving photos while the folders are being looked through loses nothing", async (t) => {
+  const x = await house(t);
+  const ids = await some(x, 12);
+  await x.b.post("/api/library/many", { do: "frame", ids });
+  const looking = x.app.library.look();
+  await x.b.post("/api/library/many", { do: "move", ids, folder: "work", album: "Moved" });
+  await looking;
+  await x.app.library.look();
+  const { items } = (await x.b.get("/api/library?folder=work")).data;
+  assert.deepEqual(items.map((i) => i.id).sort(), [...ids].sort());
+  assert.ok(items.every((i) => i.onFrame));
+});
+
+test("deleting is for admins, is for good, and takes it off the frame; the second copy keeps its own", async (t) => {
+  const x = await house(t);
+  const { b, app, files, drive, pick, main } = x;
+  const ids = await some(x, 3);
+  await b.post("/api/library/many", { do: "frame", ids });
+  const copy = drive("copy");
+  await pick({ main, copy });
+  const member = x.browser();
+  await x.join(member, app.auth.makeInvite({ kind: "invite", role: "member", name: "Sam", hours: 1 }), "sam");
+  assert.equal((await member.post("/api/library/many", { do: "delete", ids: [ids[0]] })).status, 403);
+  assert.equal((await member.post("/api/library/many", { do: "keep", ids: [ids[0]] })).status, 200);
+  const r = (await b.post("/api/library/many", { do: "delete", ids: [ids[0], crypto.randomUUID()] })).data;
+  assert.deepEqual([r.done, r.missed.length], [[ids[0]], 1]);
+  assert.equal(app.library.frame().length, 2);
+  assert.ok(!files().some((f) => /P0/.test(f)));
+  assert.ok(files(copy).some((f) => /Personal.*P0/.test(f)));
+  await app.library.look();
+  assert.equal((await b.get("/api/library?folder=personal")).data.items.length, 2);
+});
+
+test("tidying up goes 20 at a time and remembers what's been done", async (t) => {
+  const x = await house(t);
+  const ids = await some(x, 5);
+  await x.send(await sharp(await other(20)).png().toBuffer(), { name: "IMG_9.PNG", taken: Date.UTC(2025, 6, 1) });
+  const next = async (what) => (await x.b.get(`/api/library/next?folder=personal&what=${what}`)).data.items;
+  assert.equal((await next("any")).length, 6);
+  assert.deepEqual((await next("screens")).map((i) => i.name), ["IMG_9.png"]);
+  assert.deepEqual((await next("2025-06")).map((i) => i.id), ids, "a month goes oldest first");
+  await x.b.post("/api/library/many", { do: "keep", ids: ids.slice(0, 2) });
+  assert.equal((await next("2025-06")).length, 3);
+  assert.deepEqual((await x.b.get("/api/library/shape?folder=personal")).data.months, [{ month: "2025-07", n: 1, left: 1 }, { month: "2025-06", n: 5, left: 3 }]);
+  await x.b.post("/api/library/many", { do: "pass", ids: ids.slice(0, 1) });
+  await x.b.post("/api/library/many", { do: "frame", ids: ids.slice(1, 2) });
+  assert.deepEqual((await next("frame")).map((i) => i.id), ids.slice(2).reverse(), "not the one passed by, the one on it, or screenshots");
+  assert.equal((await x.b.get("/api/library/next?folder=personal&what=nope")).status, 400);
+  assert.deepEqual((await x.b.get("/api/library?folder=personal&month=2025-06")).data.items.length, 5);
+  assert.deepEqual((await x.b.get("/api/library?folder=personal&only=frame")).data.items.map((i) => i.id), ids.slice(1, 2));
+});
+
+test("a phone can ask what's already here, and send into an album", async (t) => {
+  const x = await house(t);
+  const data = await other(3);
+  await x.send(data, { name: "A.jpg" });
+  const have = await x.b.post("/api/library/have", { folder: "personal", files: [{ name: "a.JPG", size: data.length }, { name: "A.jpg", size: 5 }, { name: "B.jpg", size: data.length }, null] });
+  assert.deepEqual(have.data.have, [true, false, false, false]);
+  const s = (await x.b.post("/api/library/start", { folder: "work", name: "R.jpg", size: data.length, taken: Date.now(), album: "Rings" })).data;
+  await x.b.call("POST", `/api/library/send/${s.key}?at=0`, data);
+  await x.b.post("/api/library/finish", { key: s.key });
+  assert.ok(x.files().includes("Work/Rings/R.jpg"));
+});
+
+test("how a photo sits on the frame is remembered, and the frame says what shape it is", async (t) => {
+  const x = await house(t);
+  const [id] = await some(x, 1);
+  await x.b.post("/api/library/many", { do: "frame", ids: [id] });
+  const { b: screen } = await x.linkScreen(x.b);
+  const seen = async () => (await screen.get("/api/photos?w=1080&h=1920")).data;
+  assert.equal((await seen()).photos[0].focus, null);
+  assert.equal((await x.b.post(`/api/library/${id}/focus`, { fill: true, x: 20, y: 101 })).status, 400);
+  await x.b.post(`/api/library/${id}/focus`, { fill: true, x: 20, y: 80 });
+  assert.deepEqual((await seen()).photos[0].focus, { fill: true, x: 20, y: 80 });
+  const frameId = (await seen()).photos[0].id;
+  await x.b.post(`/api/library/${frameId}/focus`, { fill: false });
+  assert.deepEqual((await x.b.get("/api/library?folder=personal")).data.items[0].focus, { fill: false });
+  assert.equal((await x.b.get("/api/photos")).data.shape, 0.563);
+  assert.ok((await screen.get(`/photos/${frameId}-b.jpg`)).buffer.length < 5000);
+  assert.equal((await screen.post(`/api/library/${id}/focus`, {})).status, 401);
+  assert.equal((await screen.post("/api/library/many", { do: "delete", ids: [id] })).status, 401);
+});
+
+test("a video gets the picture a phone makes for it, once", async (t) => {
+  const x = await house(t);
+  const { id } = (await x.send(Buffer.from("not really a video"), { name: "V.mp4" })).data;
+  assert.equal((await x.b.get(`/library/${id}/s.jpg`)).status, 404);
+  assert.equal((await x.b.call("POST", `/api/library/${id}/poster`, Buffer.from("junk"))).status, 415);
+  assert.equal((await x.b.call("POST", `/api/library/${id}/poster`, beach)).status, 200);
+  const p = await x.b.get(`/library/${id}/s.jpg`);
+  const about = await sharp(p.buffer).metadata();
+  assert.deepEqual([Math.min(about.width, about.height), about.exif], [720, undefined]);
+  assert.equal((await x.b.get("/api/library?folder=personal&only=video")).data.items[0].poster, true);
+});

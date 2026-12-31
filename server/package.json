@@ -1,6 +1,6 @@
 {
   "name": "booboohome-server",
-  "version": "0.9.4",
+  "version": "0.10.0",
   "private": true,
   "description": "BooBooHome: the family's kitchen screen and phone app, run on their own Windows server",
   "license": "Apache-2.0",
@@ -10,9 +10,10 @@
     "test": "node --test --test-concurrency=2 test/*.test.js"
   },
   "engines": {
-    "node": ">=22.13"
+    "node": ">=24.5"
   },
   "dependencies": {
+    "@mega-yfue/eufy-sdk": "0.8.0",
     "libheif-js": "1.23.7",
     "qrcode-generator": "2.0.4",
     "sharp": "0.35.6"

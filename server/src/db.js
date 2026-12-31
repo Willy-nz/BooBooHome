@@ -56,6 +56,33 @@ const MIGRATIONS = [
   create index library_bytes on library (bytes);
   create index library_source on library (source);
   `,
+  // Sorting: when someone said to keep it, or passed it by for the frame. "focus" is how it sits on the frame; "poster" is 1 when a video has a picture.
+  `
+  alter table library add column kept_at integer;
+  alter table library add column passed_at integer;
+  alter table library add column focus text;
+  alter table library add column poster integer not null default 0;
+  `,
+  // Home: to-dos and things due around the house, groceries, meals, what's planned, and habits (lists.js, meals.js).
+  `
+  create table todos (
+    id integer primary key autoincrement, kind text not null check (kind in ('todo','house')), title text not null, person_id integer references people(id) on delete set null,
+    due text, repeat text, done_at integer, sort integer not null, added_by text not null, created_at integer not null, owner_id integer references users(id) on delete cascade
+  ) strict;
+  create table groceries (
+    id integer primary key autoincrement, name text not null, amount text, aisle text not null, for_meal text, done_at integer, added_by text not null, created_at integer not null
+  ) strict;
+  create table meals (
+    id integer primary key autoincrement, name text not null, ingredients text not null default '', steps text not null default '', ahead text not null default '',
+    link text, minutes integer, loved integer not null default 0, picture integer not null default 0, created_at integer not null
+  ) strict;
+  create table meal_plan (
+    date text not null, slot text not null check (slot in ('breakfast','lunch','snack','dinner')), meal_id integer references meals(id) on delete cascade, words text,
+    shopped integer not null default 0, primary key (date, slot)
+  ) strict;
+  create table habits (id integer primary key autoincrement, name text not null, person_id integer references people(id) on delete set null, sort integer not null, created_at integer not null, owner_id integer references users(id) on delete cascade) strict;
+  create table habit_days (habit_id integer not null references habits(id) on delete cascade, date text not null, primary key (habit_id, date)) strict;
+  `,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */

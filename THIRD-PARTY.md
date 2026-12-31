@@ -3,12 +3,15 @@
 - **Home Assistant** (https://github.com/home-assistant/core), Apache License 2.0. How `server/src/sonos.js` groups speakers, waits for them, and names what's playing follows its Sonos integration. Rewritten in JavaScript for BooBooHome.
 - **SoCo** (https://github.com/SoCo/SoCo), MIT License, copyright (c) Rahim Sonawalla and individual contributors. How `server/src/sonos.js` finds speakers, what it says to them, and how it plays Spotify links and favourites follows SoCo, which Home Assistant uses. Rewritten in JavaScript.
 - **python-plexapi** (https://github.com/pushingkarmaorg/python-plexapi), BSD 3-Clause License, copyright (c) Michael Shepanski and contributors. How `server/src/plex.js` signs in and reaches a Plex server follows it. Rewritten in JavaScript.
+- **Tapo IR Hub** (https://github.com/Loadst0ne/tapo-ir-hub), MIT License, copyright (c) 2026 Loadst0ne. What `server/src/tapo.js` asks a Tapo H110 for follows it. Rewritten in JavaScript.
+- **python-kasa** (https://github.com/python-kasa/python-kasa), GPL-3.0-or-later. No code from it is here. Its authors' published description of the hub's sign-in (KLAP) was used to write `server/src/tapo.js`, and the pretend hub in the tests was checked with it.
+- **eufy-sdk** (https://github.com/mega-yfue/eufy-sdk), Apache License 2.0, with **mqtt** (MIT) and **protobufjs** (BSD 3-Clause). Used as it is, to reach Eufy cameras. Unofficial: not affiliated with Anker or eufy.
 - **sharp** (https://github.com/lovell/sharp), Apache License 2.0, with **libvips** and the libraries in it (LGPL-3.0-or-later and others; the list is in `node_modules/@img/sharp-*/README.md`). Used as it is, to make smaller pictures of photos.
 - **libheif-js** (https://github.com/catdad-experiments/libheif-js), LGPL-3.0, a build of **libheif** and **libde265**. Used as it is, to open iPhone photos. Its licence is in `node_modules/libheif-js`, and that folder can be swapped for another build.
 - **qrcode-generator**, MIT License, copyright (c) Kazuhiko Arase. Used as it is.
 - **Figtree** and **Fraunces** fonts, SIL Open Font License 1.1 (`server/public/fonts/LICENSES.txt`).
 
-## MIT License (SoCo)
+## MIT License (SoCo, Tapo IR Hub)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
