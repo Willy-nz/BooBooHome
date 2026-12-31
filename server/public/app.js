@@ -10,7 +10,9 @@
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const LONG_DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  const S = { state: null, page: "", start: "", events: {}, near: null, week: null, weather: null, photos: [], skew: 0, offline: false, sub: null };
+  const S = { state: null, page: "", start: "", month: "", calView: "month", calOnly: "", events: {}, near: null, week: null, monthData: null, weather: null, photos: [], skew: 0, offline: false, sub: null, dim: false };
+  const HOUSE_SCENES = ["sunny", "sunset", "night", "cloudy", "rainy", "stormy"];
+  const DIM_AFTER = 30000;
 
   /* ---- Small helpers ---- */
   function h(tag, props) {
@@ -94,6 +96,13 @@
   function parse(date) { return new Date(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10), 12); }
   function addDays(date, n) { const d = parse(date); d.setDate(d.getDate() + n); return iso(d); }
   function between(a, b) { return Math.round((parse(b) - parse(a)) / 86400000); }
+  function mondayOf(date) { const d = parse(date); return addDays(date, -((d.getDay() + 6) % 7)); }
+  function moveMonth(monthStart, delta) { const d = new Date(+monthStart.slice(0, 4), +monthStart.slice(5, 7) - 1 + delta, 1, 12); return iso(d); }
+  function monthRange(monthStart) {
+    const first = mondayOf(monthStart);
+    const last = addDays(mondayOf(addDays(moveMonth(monthStart, 1), -1)), 6);
+    return { first: first, last: last };
+  }
   function now() { return new Date(Date.now() + S.skew); }
   function today() { return iso(now()); }
   function clockTime(d) { return ((d.getHours() + 11) % 12) + 1 + ":" + pad(d.getMinutes()); }
@@ -155,8 +164,9 @@
       return join ? joinPage(join[1]) : signInPage();
     }
     if (!S.start) S.start = today();
+    if (!S.month) S.month = today().slice(0, 8) + "01";
     if (S.page === "business" && !hasBusiness()) S.page = "";
-    if (!S.page) S.page = atScreen() ? "photo" : "today";
+    if (!S.page) S.page = atScreen() ? "home" : "today";
     await Promise.all([loadEvents(), loadWeather(), loadPhotos()]);
     startLive();
     draw();
@@ -167,12 +177,20 @@
   }
   async function loadEvents() {
     const start = S.start;
+    const month = S.month || today().slice(0, 8) + "01";
     const t = today();
+    const mr = monthRange(month);
     try {
-      const near = await api("GET", "/api/events?from=" + t + "&to=" + addDays(t, 13));
-      const week = start >= t && start <= addDays(t, 7) ? near : await api("GET", "/api/events?from=" + start + "&to=" + addDays(start, 6));
-      S.near = near;
-      if (start === S.start) S.week = week;
+      const reqs = [
+        api("GET", "/api/events?from=" + t + "&to=" + addDays(t, 13)),
+        api("GET", "/api/events?from=" + mr.first + "&to=" + mr.last),
+      ];
+      const needWeek = !(start >= t && start <= addDays(t, 7));
+      if (needWeek) reqs.push(api("GET", "/api/events?from=" + start + "&to=" + addDays(start, 6)));
+      const res = await Promise.all(reqs);
+      S.near = res[0];
+      if (month === S.month) S.monthData = res[1];
+      if (start === S.start) S.week = needWeek ? res[2] : res[0];
     } catch (e) { note(e); }
   }
   async function loadWeather() { try { S.weather = (await api("GET", "/api/weather")).weather; } catch (e) { note(e); } }
@@ -276,14 +294,17 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && over.firstChild) closeSheet(); });
 
   /* ---- Events ---- */
-  function colourOf(e, personId) {
-    if (S.state.household.colourBy === "type") return e.label === "business" ? "c2" : "c0";
+  function colourOf(e, personId, tohyeeTone) {
+    if (tohyeeTone || S.state.household.colourBy === "type") return e.label === "business" ? "tbusiness" : "tfamily";
     const p = person(personId || e.people[0]);
-    return p ? "c" + p.colour : "none";
+    return p ? "c" + p.colour : (e.label === "business" ? "tbusiness" : "tfamily");
   }
   function person(id) { return S.state.people.filter(function (p) { return p.id === id; })[0]; }
-  function eventsOn(set, date) { return set ? set.events.filter(function (e) { return e.date <= date && e.endDate >= date; }) : []; }
-  function jobsOn(set, date) { return (set && set.jobsDue[date]) || 0; }
+  function eventsOn(set, date, only) {
+    if (!set) return [];
+    return set.events.filter(function (e) { return e.date <= date && e.endDate >= date && (!only || e.label === only); });
+  }
+  function jobsOn(set, date, only) { return only === "family" ? 0 : (set && set.jobsDue[date]) || 0; }
   function whenText(e, date) {
     if (e.startTime && e.date === date) return sayTime(e.startTime) + (e.endTime && e.endDate === e.date ? " to " + sayTime(e.endTime) : "");
     return e.date !== e.endDate ? "Until " + DAYS[parse(e.endDate).getDay()] : "";
@@ -294,7 +315,7 @@
     const many = !o.person && who.length > 1 && S.state.household.colourBy === "person";
     const names = who.map(function (p) { return p.name; }).join(" and ");
     const when = whenText(e, date);
-    const node = h("button", { type: "button", class: "ev " + colourOf(e, o.person) + (o.drag ? " drag" : "") },
+    const node = h("button", { type: "button", class: "ev " + colourOf(e, o.person, o.tohyeeTone) + (o.drag ? " drag" : "") },
       when || (o.names && names) ? h("small", {}, [when, o.names && names].filter(Boolean).join(" · ")) : null, e.title,
       many && !o.names ? h("span", { class: "dots" }, who.map(function (p) { return h("i", { class: "dot c" + p.colour }); })) : null);
     node.setAttribute("aria-label", [e.title, sayDay(date), when, names].filter(Boolean).join(", "));
@@ -303,7 +324,9 @@
     return node;
   }
   function jobsLine(n) {
-    return n ? h("p", { class: "small q" }, n + (n === 1 ? " Glimmers job due" : " Glimmers jobs due").replace("Glimmers", S.state.tohyee.organisation ? shortName(S.state.tohyee.organisation) : "business")) : null;
+    if (!n) return null;
+    const label = S.state.tohyee.organisation ? shortName(S.state.tohyee.organisation) : "business";
+    return h("div", { class: "ev tdue" }, "Due: " + n + " " + label + (n === 1 ? " job" : " jobs"));
   }
   function shortName(name) { return name.replace(/\s+(by|limited|ltd)\b.*$/i, ""); }
   function readOnly(e) { return e.source === "tohyee" && S.near && S.near.tohyee.canChange === false; }
@@ -479,6 +502,51 @@
   function weatherLine() {
     const w = S.weather;
     return w ? w.now.words + ", " + w.now.temp + "°" : "";
+  }
+  /** Picks which anime house illustration matches the live weather and time of day. */
+  function houseScene() {
+    const w = S.weather;
+    const hr = now().getHours();
+    const skyKind = w && w.now ? w.now.sky : "";
+    if (skyKind === "storm") return "stormy";
+    if (skyKind === "rain") return "rainy";
+    if (hr >= 20 || hr < 6) return "night";
+    if ((hr >= 6 && hr < 8) || (hr >= 18 && hr < 20)) return "sunset";
+    if (skyKind === "cloud" || skyKind === "snow") return "cloudy";
+    return "sunny";
+  }
+  /** Unified House + Weather + Forecast + Clothes tile. */
+  function houseWeatherTile(compact) {
+    const w = S.weather;
+    const t = today();
+    const scene = houseScene();
+    const later = now().getHours() >= 14;
+    const p = w ? (later ? w.packTomorrow : w.packToday) : null;
+    const stage = h("div", { class: "house-stage" }, HOUSE_SCENES.map(function (name) {
+      return h("img", { src: "/house/" + name + ".png", alt: name === scene ? "Home weather: " + name : "", class: "house-layer" + (name === scene ? " is-active" : ""), "aria-hidden": name === scene ? "false" : "true" });
+    }));
+    const head = h("div", { class: "house-head" },
+      h("div", {}, h("p", { class: "t house-clock", id: "clock" }, clockTime(now())), h("p", { class: "house-date" }, sayDate(t))),
+      w ? h("div", { class: "house-temp-box" }, h("p", { class: "t house-temp" }, w.now.temp + "°"), h("p", { class: "house-words" }, w.now.words + (w.days && w.days[0] ? " · " + w.days[0].min + "°/" + w.days[0].max + "°" : "")))
+        : h("div", { class: "house-temp-box" }, h("p", { class: "q small" }, S.state.household.place ? "Updating…" : "No town set")));
+    const hours = w && w.ahead && w.ahead.length
+      ? h("div", { class: "house-hours" }, w.ahead.slice(0, 5).map(function (x) {
+          return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", { class: "htemp" }, x.temp + "°"), x.chance >= 30 ? h("p", { class: "hrain" }, x.chance + "%") : null);
+        }))
+      : null;
+    const forecastDays = w && w.days && w.days.length
+      ? h("div", { class: "house-days" }, w.days.slice(0, 5).map(function (d, i) {
+          const dt = parse(d.date);
+          return h("div", {}, h("span", { class: "q" }, i === 0 ? "Today" : DAYS[dt.getDay()]), skyPicture(d.sky, compact ? 1.55 : 1.75), h("p", {}, h("span", { class: "dhi" }, d.max + "°"), h("span", { class: "dlo" }, d.min + "°")));
+        }))
+      : null;
+    const wear = p
+      ? h("div", { class: "house-wear" },
+          h("p", { class: "house-wear-title" }, (later ? "Pack for tomorrow" : "Clothes for today") + " · " + p.min + "° to " + p.max + "°"),
+          h("p", { class: "house-wear-main" }, p.wear),
+          p.extra || p.note ? h("p", { class: "house-wear-sub" }, [p.extra ? "Plus " + p.extra + "." : "", p.note || ""].filter(Boolean).join(" ")) : null)
+      : (!w ? h("div", { class: "house-wear" }, h("p", { class: "q small" }, S.state.household.place ? "Can't get the forecast just now. It will keep trying." : "Pick your town on your phone, under More, to see the weather and what to pack.")) : null);
+    return h("section", { class: "card house-hero" }, stage, head, h("div", { class: "house-body" }, hours, forecastDays, wear));
   }
   /** From 2 pm the bags are for tomorrow; before that, for today. */
   function packCard(cls) {
@@ -829,7 +897,7 @@
 
   /* ---- The kitchen screen ---- */
   function knav() {
-    const items = [["photo", "Photos"], ["home", "Home"], ["week", "Week"]];
+    const items = [["home", "Home"], ["week", "Calendar"], ["photo", "Photos"]];
     if (musicOn()) items.push(["music", "Music"]);
     if (hasBusiness()) items.push(["business", shortName(businessName())]);
     items.push(["server", S.state.stopped && S.state.stopped.length ? [h("i", { class: "light down" }), " Server"] : "Server"]);
@@ -837,7 +905,7 @@
   }
   function kpage(title, body, actions, strip) {
     const wide = window.innerWidth > window.innerHeight;
-    return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") }, h("div", { class: "kin" },
+    return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") + (S.dim ? " is-dim" : "") }, h("div", { class: "kin" },
       h("header", { class: "khead row" }, h("h1", { class: "t grow" }, title), actions, button("btn2", "Colours", themeSheet), button("btn", "+ Add", function () { eventSheet(null, { date: S.page === "week" && S.start > today() ? S.start : today() }); })),
       tohyeeWarning(), body, strip, knav()));
   }
@@ -847,12 +915,94 @@
     return h("section", { class: "card row mstrip" }, h("div", { class: "grow" }, h("p", {}, h("b", {}, "New version ready")), h("p", { class: "q small" }, "Takes a couple of minutes, and keeps everything.")), button("btn", "See the update", function () { sheet("Update BooBooHome", updateCard()); }));
   }
   function weekWord(start) { return start === today() ? "The next 7 days" : "From " + sayDate(start); }
+  function monthTitle(monthStart) { const d = parse(monthStart); return MONTHS[d.getMonth()] + " " + d.getFullYear(); }
   async function turn(days) {
     S.start = days ? addDays(S.start, days) : today();
     S.week = null;
     draw();
     await loadEvents();
     draw();
+  }
+  async function turnMonth(delta) {
+    S.month = delta ? moveMonth(S.month || today().slice(0, 8) + "01", delta) : today().slice(0, 8) + "01";
+    S.monthData = null;
+    draw();
+    await loadEvents();
+    draw();
+  }
+  /** Tohyee ERP-matching calendar toolbar: prev/next month, Today, Everything/Family/Business filter. */
+  function calendarToolbar(withViewToggle) {
+    const biz = S.state.tohyee.organisation ? shortName(S.state.tohyee.organisation) : "Business";
+    const filter = h("select", { class: "tcal-select", "aria-label": "Show" },
+      h("option", { value: "" }, "Everything"),
+      h("option", { value: "family" }, "Family"),
+      h("option", { value: "business" }, biz));
+    filter.value = S.calOnly;
+    filter.addEventListener("change", function () { S.calOnly = filter.value; draw(); });
+    if (S.calView === "week" && withViewToggle) {
+      return h("div", { class: "tcal-bar" },
+        button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }),
+        h("h2", { class: "t tcal-month" }, weekWord(S.start)),
+        button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" }),
+        S.start === today() ? null : button("btn2", "Today", function () { turn(0); }),
+        filter,
+        button("btn2", "Month view", function () { S.calView = "month"; draw(); }));
+    }
+    return h("div", { class: "tcal-bar" },
+      button("btn2", "‹", function () { turnMonth(-1); }, { "aria-label": "Previous month" }),
+      h("h2", { class: "t tcal-month" }, monthTitle(S.month || today().slice(0, 8) + "01")),
+      button("btn2", "›", function () { turnMonth(1); }, { "aria-label": "Next month" }),
+      button("btn2", "Today", function () { turnMonth(0); }),
+      filter,
+      withViewToggle ? button("btn2", "By person", function () { S.calView = "week"; draw(); }) : null);
+  }
+  /** Tohyee ERP-matching Monday-to-Sunday month calendar grid. */
+  function tohyeeMonthGrid() {
+    const month = S.month || today().slice(0, 8) + "01";
+    const t = today();
+    const mr = monthRange(month);
+    const set = S.monthData;
+    const days = [];
+    for (let d = mr.first; d <= mr.last; d = addDays(d, 1)) days.push(d);
+    const weeks = [];
+    for (let i = 0; i < days.length; i += 7) weeks.push(days.slice(i, i + 7));
+    const heads = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    return h("div", { class: "tcal-wrap" }, h("table", { class: "tcal-grid" },
+      h("thead", {}, h("tr", {}, heads.map(function (wd) { return h("th", { scope: "col" }, wd); }))),
+      h("tbody", {}, weeks.map(function (wk) {
+        return h("tr", {}, wk.map(function (d) {
+          const other = d.slice(0, 7) !== month.slice(0, 7);
+          const isToday = d === t;
+          const evs = eventsOn(set, d, S.calOnly);
+          const due = jobsOn(set, d, S.calOnly);
+          const td = h("td", { class: "tcal-cell" + (other ? " tcal-other" : "") + (isToday ? " tcal-today" : ""), "data-drop": d },
+            button("tcal-day", String(Number(d.slice(8))), function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
+            evs.map(function (e) { return eventButton(e, d, { drag: true, tohyeeTone: true }); }),
+            jobsLine(due));
+          return td;
+        }));
+      }))));
+  }
+  /** Tohyee ERP-matching mobile agenda for the selected month. */
+  function tohyeeMonthAgenda() {
+    const month = S.month || today().slice(0, 8) + "01";
+    const t = today();
+    const mr = monthRange(month);
+    const set = S.monthData;
+    const busy = [];
+    for (let d = mr.first; d <= mr.last; d = addDays(d, 1)) {
+      if (d.slice(0, 7) !== month.slice(0, 7)) continue;
+      if (eventsOn(set, d, S.calOnly).length || jobsOn(set, d, S.calOnly)) busy.push(d);
+    }
+    if (!set) return h("p", { class: "q" }, "Loading…");
+    if (!busy.length) return h("section", { class: "card" }, h("p", { class: "q" }, "Nothing this month."));
+    return h("section", { class: "card" }, h("ul", { class: "tcal-agenda" }, busy.map(function (d) {
+      const evs = eventsOn(set, d, S.calOnly);
+      const due = jobsOn(set, d, S.calOnly);
+      return h("li", {},
+        h("div", { class: "row" }, h("strong", { class: "grow" }, d === t ? "Today · " + sayDate(d) : sayDate(d)), button("plus", "+", function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) })),
+        h("div", { class: "col" }, evs.map(function (e) { return eventButton(e, d, { names: true, tohyeeTone: true }); }), jobsLine(due)));
+    })));
   }
   let slide = 0;
   let order = [];
@@ -938,23 +1088,26 @@
           first ? null : h("div", { class: "card full" }, bigger("Your photos will show here", 1.4), h("p", {}, "Add some from your phone, under Photos. Tap anywhere to open the calendar."))));
     },
     home: function () {
-      const w = S.weather;
       const t = today();
       const first = currentPhoto();
-      return kpage(greeting(), h("div", { class: "kgrid" },
-        h("section", { class: "card col" }, h("div", { class: "row" }, w ? skyPicture(w.now.sky, 4.6) : null, h("div", { class: "grow" }, h("p", { class: "t big", id: "clock" }, clockTime(now())), h("p", {}, sayDate(t)), w ? h("p", { class: "q" }, weatherLine()) : null)),
-          w && w.ahead.length ? h("div", { class: "hours" }, w.ahead.map(function (x) { return h("div", {}, h("p", { class: "q" }, ((x.hour + 11) % 12) + 1 + (x.hour < 12 ? " am" : " pm")), h("p", {}, x.temp + "°"), x.chance >= 30 ? h("p", { class: "q" }, x.chance + "% rain") : null); })) : null),
-        packCard() || h("section", { class: "card col" }, h("p", { class: "q" }, "Weather"), h("p", {}, S.state.household.place ? "Can't get the forecast just now. It will keep trying." : "Pick your town on your phone, under More, to see the weather and what to pack.")),
-        h("section", { class: "card strip" }, h("div", { class: "row" }, h("h2", { class: "t grow" }, "The next 7 days"), h("p", { class: "small q" }, "Drag to move, tap to change")),
-          h("div", { class: "days" }, [0, 1, 2, 3, 4, 5, 6].map(function (i) {
-            const d = addDays(t, i);
-            const day = parse(d);
-            return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
-              eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true }); }), jobsLine(jobsOn(S.near, d)));
-          }))),
-        h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")), comingCard()), null, [updateStrip(), musicStrip()]);
+      return kpage(greeting(), h("div", { class: "khome" },
+        h("div", { class: "khome-left" }, houseWeatherTile(false)),
+        h("div", { class: "khome-right" },
+          h("section", { class: "card strip" }, h("div", { class: "row" }, h("h2", { class: "t grow" }, "The next 7 days"), button("btn2", "Full calendar", function () { go("week"); })),
+            h("div", { class: "days" }, [0, 1, 2, 3, 4, 5, 6].map(function (i) {
+              const d = addDays(t, i);
+              const day = parse(d);
+              return h("div", { class: "kday" + (i ? "" : " on"), "data-drop": d }, button("n", [day.getDate(), h("span", {}, DAYS[day.getDay()])], function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }),
+                eventsOn(S.near, d).map(function (e) { return eventButton(e, d, { drag: true, tohyeeTone: true }); }), jobsLine(jobsOn(S.near, d)));
+            }))),
+          h("div", { class: "khome-bottom" },
+            h("section", { class: "card kphoto" }, first ? photoImage(first) : h("p", { class: "q kempty" }, "Photos you add from your phone show here"), coverButton(first ? "Show photos full screen" : "Photos")),
+            comingCard()))), null, [updateStrip(), musicStrip()]);
     },
     week: function () {
+      if (S.calView !== "week") {
+        return kpage("Shared calendar", h("div", { class: "col grow", style: "min-height:0" }, calendarToolbar(true), tohyeeMonthGrid()), null);
+      }
       const people = S.state.people;
       const set = S.week;
       const days = [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(S.start, i); });
@@ -964,14 +1117,14 @@
           const day = parse(d);
           return h("tr", {}, h("th", { class: "t" + (d === today() ? " on" : ""), scope: "row" }, DAYS[day.getDay()], h("br"), day.getDate()),
             cols.map(function (p) {
-              const mine = eventsOn(set, d).filter(function (e) { const who = e.people.filter(person); return p.id ? who.indexOf(p.id) >= 0 : !who.length; });
-              const cell = h("div", { class: "cell", "data-drop": d + "|" + p.id }, mine.map(function (e) { return eventButton(e, d, { drag: true, person: p.id || null }); }), p.id ? null : jobsLine(jobsOn(set, d)));
+              const mine = eventsOn(set, d, S.calOnly).filter(function (e) { const who = e.people.filter(person); return p.id ? who.indexOf(p.id) >= 0 : !who.length; });
+              const cell = h("div", { class: "cell", "data-drop": d + "|" + p.id }, mine.map(function (e) { return eventButton(e, d, { drag: true, person: p.id || null }); }), p.id ? null : jobsLine(jobsOn(set, d, S.calOnly)));
               cell.addEventListener("click", function (c) { if (c.target === cell) eventSheet(null, { date: d, people: p.id ? [p.id] : [] }); });
               return h("td", {}, cell);
             }));
         })));
       if (cols.length > 6) table.style.minWidth = 5 + cols.length * 8.5 + "rem";
-      return kpage(weekWord(S.start), h("div", { class: "wk" }, table), [button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })]);
+      return kpage("Shared calendar", h("div", { class: "col grow", style: "min-height:0" }, calendarToolbar(true), h("div", { class: "wk" }, table)), null);
     },
     server: function () {
       const body = serverBody();
@@ -1095,7 +1248,7 @@
 
   /* ---- Phones ---- */
   function ptabs() {
-    return h("nav", { class: "tabs" }, [["today", "Today"], ["week", "Week"], ["photos", "Photos"]].concat(musicOn() ? [["music", "Music"]] : [], [["more", "More"]]).map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
+    return h("nav", { class: "tabs" }, [["today", "Home"], ["week", "Calendar"], ["photos", "Photos"]].concat(musicOn() ? [["music", "Music"]] : [], [["more", "More"]]).map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] ? "page" : null }); }));
   }
   function ppage(title, action) {
     const main = h("main", { class: "phone col" }, h("div", { class: "row" }, h("h1", { class: "t grow" }, title), action), tohyeeWarning());
@@ -1107,21 +1260,18 @@
       const day = parse(d);
       const list = eventsOn(set, d);
       return h("div", { class: "day" }, h("p", { class: "t" }, h("b", {}, options && options.words ? d === today() ? "Today" : DAYS[day.getDay()] : DAYS[day.getDay()]), h("br"), h("span", { class: "q small" }, day.getDate() + " " + MONTHS[day.getMonth()].slice(0, 3))),
-        h("div", { class: "col" }, list.length ? list.map(function (e) { return eventButton(e, d, { names: true }); }) : h("p", { class: "q" }, set ? "Nothing on" : "Loading…"), jobsLine(jobsOn(set, d))),
+        h("div", { class: "col" }, list.length ? list.map(function (e) { return eventButton(e, d, { names: true, tohyeeTone: true }); }) : h("p", { class: "q" }, set ? "Nothing on" : "Loading…"), jobsLine(jobsOn(set, d))),
         button("plus", "+", function () { eventSheet(null, { date: d }); }, { "aria-label": "Add on " + sayDate(d) }));
     }));
   }
   const phone = {
     today: function () {
       const t = today();
-      const w = S.weather;
       return ppage(S.state.me.name ? greeting() + ", " + S.state.me.name : greeting(), null, nextStep(),
-        h("section", { class: "card row" }, w ? skyPicture(w.now.sky, 3.6) : null, h("div", { class: "grow" }, bigger(sayDate(t), 1.35), w ? h("p", { class: "q" }, weatherLine() + ". " + w.days[0].min + "° to " + w.days[0].max + "° in " + w.place) : null)),
-        packCard(), musicStrip(), dayList(S.near, [t, addDays(t, 1)], { words: true }), button("btn wide", "+ Add to the calendar", function () { eventSheet(null, { date: t }); }));
+        houseWeatherTile(true), musicStrip(), dayList(S.near, [t, addDays(t, 1)], { words: true }), button("btn wide", "+ Add to the calendar", function () { eventSheet(null, { date: t }); }));
     },
     week: function () {
-      return ppage("Week", null, h("div", { class: "row" }, h("p", { class: "grow" }, weekWord(S.start)), S.start === today() ? null : button("btn2", "Today", function () { turn(0); }), button("btn2", "‹", function () { turn(-7); }, { "aria-label": "Earlier week" }), button("btn2", "›", function () { turn(7); }, { "aria-label": "Later week" })),
-        dayList(S.week, [0, 1, 2, 3, 4, 5, 6].map(function (i) { return addDays(S.start, i); })));
+      return ppage("Shared calendar", button("btn", "+ Add", function () { eventSheet(null, { date: today() }); }), calendarToolbar(false), tohyeeMonthAgenda());
     },
     photos: photosPage,
     server: function () { return ppage("Server", button("btn2", "Back", function () { go("more"); }), serverBody()); },
@@ -1666,25 +1816,41 @@
     })();
   }
 
-  /* ---- The clock, the slideshow, and going back to photos when nobody's there ---- */
+  /* ---- The clock, ambient dim-to-bright touch wake, and always-on Home screen ---- */
   let lastTouch = Date.now();
   let day = "";
-  ["pointerdown", "keydown", "touchstart"].forEach(function (name) { window.addEventListener(name, function () { lastTouch = Date.now(); }, true); });
+  function setDim(on) {
+    if (S.dim === on) return;
+    S.dim = on;
+    const k = app.querySelector(".kitchen");
+    if (k) {
+      if (on) k.classList.add("is-dim");
+      else k.classList.remove("is-dim");
+    }
+  }
+  function wakeScreen() {
+    lastTouch = Date.now();
+    setDim(false);
+  }
+  ["pointerdown", "keydown", "touchstart"].forEach(function (name) { window.addEventListener(name, wakeScreen, true); });
   setInterval(function () {
     if (!S.state) return;
     const clock = document.getElementById("clock");
     if (clock) clock.textContent = clockTime(now());
     if (day && day !== today()) {
       if (S.start < today()) S.start = today();
+      S.month = today().slice(0, 8) + "01";
       load();
     }
     day = today();
-    if (atScreen() && S.state.screen && S.page !== "photo" && !dragging) {
+    if (atScreen() && S.state.screen && !dragging) {
       const quiet = Date.now() - lastTouch;
-      if (quiet > (over.firstChild ? 10 : 3) * 60000) {
+      if (!over.firstChild && quiet > DIM_AFTER) setDim(true);
+      if (S.page !== "home" && quiet > (over.firstChild ? 10 : 3) * 60000) {
         closeSheet();
         S.start = today();
-        go("photo");
+        S.month = today().slice(0, 8) + "01";
+        go("home");
         loadEvents();
       }
     }
