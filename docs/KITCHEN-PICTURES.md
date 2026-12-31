@@ -18,6 +18,7 @@ The fridge is a slim brushed-steel one with the freezer on top. The steel outsid
 |---|---|---|
 | `freezer.webp` | 1600 x 500 | Pale, frosty blue-white. Two rows of exactly equal height, with one shelf across the middle. |
 | `fridge.webp` | 1600 x 1000 | Bright, cool white. Four rows of exactly equal height: three glass shelves, then a clear veg drawer as the bottom row. |
+| `bar.webp` | 1000 x 1200 | The bar freezer: four clear, frosty pull-out bins, one above the other, each exactly the same height, with a plain front lip along the bottom of each. |
 | `pantry.webp` | 1200 x 1200 | Warm wood. Four rows of exactly equal height, with three wooden shelves. |
 
 - Food sits on the bottom edge of each row, so draw each shelf right on the line between two rows.

@@ -29,6 +29,19 @@ test("how long things last: the pack's date first, then a careful guess that say
   assert.equal(said("Mince", { place: "freezer" }, "2027-07-01")[2], "old");
 });
 
+test("how it looked in a photo brings its time forward and never puts it back", () => {
+  const looked = (name, looks, more, now) => said(name, { looks, looked_on: "2027-03-02", ...more }, now);
+  assert.deepEqual(looked("Spinach", "good", {}, "2027-03-08"), [-2, true, "check"], "looking fresh gives no more time");
+  assert.deepEqual(looked("Chicken", "good", {}, "2027-03-05"), [-2, true, "bin"]);
+  assert.deepEqual(looked("Carrots", "ageing", {}, "2027-03-02"), [1, true, "soon"]);
+  assert.deepEqual(looked("Carrots", "ageing", {}, "2027-03-04"), [-1, true, "check"]);
+  assert.deepEqual(looked("Chicken", "ageing", {}, "2027-03-04"), [-1, true, "bin"]);
+  assert.deepEqual(looked("Milk", "off", { pack_date: "2027-04-01" }, "2027-03-02"), [-1, true, "bin"]);
+  assert.equal(looked("Rice", "off", {}, "2027-03-02")[2], "bin");
+  assert.deepEqual(looked("Mince", "ageing", { place: "bar" }, "2027-03-02"), [89, true, "old"]);
+  assert.equal(looked("Mince", "off", { place: "bar" }, "2027-03-02")[2], "bin");
+});
+
 test("food words find the right sort, and every sort has its own picture name", () => {
   for (const [name, art, place] of [["Coconut milk", "tin", "pantry"], ["peanut butter", "peanut-butter", "pantry"], ["Butter", "butter", "fridge"], ["cream cheese", "soft-cheese", "fridge"], ["ice cream", "ice-cream", "freezer"], ["Frozen peas", "peas", "freezer"], ["tomato sauce", "sauce", "pantry"], ["sliced ham", "ham", "fridge"], ["leftover curry", "leftovers", "fridge"], ["bananas", "bananas", "pantry"], ["Mystery jar", "other", "fridge"]]) {
     assert.deepEqual([foodOf(name).art, foodOf(name).place], [art, place], name);
@@ -81,7 +94,7 @@ test("the family's AI gets the fridge and groceries with Tohyee's key, only whil
   await b.post("/api/stock", { items: "milk" });
   const seen = await call("GET", null, key);
   assert.equal(seen.status, 200);
-  assert.deepEqual(Object.keys(seen.data).sort(), ["dinners", "groceries", "meals", "stock", "today"]);
+  assert.deepEqual(Object.keys(seen.data).sort(), ["dinners", "groceries", "meals", "photos", "stock", "today"]);
   assert.ok(!JSON.stringify(seen.data).includes("private"));
   assert.deepEqual((await call("GET", null, key, "/api/work/v1/list")).data.items, []);
 

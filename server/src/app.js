@@ -12,6 +12,7 @@ const { makeCalendar } = require("./calendar");
 const { makeWorkShare } = require("./work-share");
 const { makeStock } = require("./stock");
 const { makeKitchenAi } = require("./kitchen-ai");
+const { makeKitchenPhotos } = require("./kitchen-photos");
 const { makeReports } = require("./reports");
 const { makeWeather } = require("./weather");
 const { makeHouse } = require("./house");
@@ -84,7 +85,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
   const lists = makeLists(store);
   const meals = makeMeals(store, { lists, fetchPage });
   const stock = makeStock(store);
-  const kitchenAi = makeKitchenAi(store, { stock, lists, meals });
+  const kitchenPhotos = makeKitchenPhotos(store);
+  const kitchenAi = makeKitchenAi(store, { stock, lists, meals, photos: kitchenPhotos });
   const heat = makeHeat(store, { fetch, find: findHubs, onChange: () => tell("heat") });
   const cameras = makeCameras(store, { ...cameraOptions, onChange: () => tell("cameras"), onBell: (id) => tell(`bell ${id}`) });
   const updates = makeUpdates({ version, fetch, requestDir, statusDir, onChange: () => tell("state") });
@@ -338,7 +340,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     }],
     "DELETE /api/cameras/link": ["admin", async () => { const answer = await cameras.unlink(); tell("state"); return answer; }],
 
-    "GET /api/home": ["family", (c) => ({ ...lists.all(c), ...meals.all(), stock: stock.all(), art: kitchenArt, layout: store.setting(layoutOf(c), c.user ? PHONE_LAYOUT : FRAME_LAYOUT), rest: store.setting("home_rest", "home") })],
+    "GET /api/home": ["family", (c) => ({ ...lists.all(c), ...meals.all(), stock: stock.all(), kitchenPhotos: kitchenPhotos.all(), kitchenLook: store.setting("kitchen_look"), aiFridge: workShare.status().kitchen, art: kitchenArt, layout: store.setting(layoutOf(c), c.user ? PHONE_LAYOUT : FRAME_LAYOUT), rest: store.setting("home_rest", "home") })],
     "PUT /api/home/layout": ["family", (c) => { store.setSetting(layoutOf(c), readLayout(c.body.layout)); return homeChanged(); }],
     "PUT /api/home/rest": ["house", (c) => { store.setSetting("home_rest", oneOf(c.body.rest, "What it shows", ["home", "photos"])); return homeChanged(); }],
     "POST /api/todos": ["family", (c) => homeChanged(lists.addTodo(c.body, c))],
@@ -351,6 +353,11 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "DELETE /api/groceries/:id": ["family", (c) => homeChanged(lists.removeGrocery(c.params.id))],
     "POST /api/stock": ["family", (c) => homeChanged(stock.add(c.body, c.user ? c.user.name : "the kitchen"))],
     "POST /api/stock/put-away": ["family", (c) => homeChanged(stock.putAway(c.user ? c.user.name : "the kitchen"))],
+    "DELETE /api/kitchen-photos/:id": ["family", (c) => homeChanged(kitchenPhotos.remove(c.params.id))],
+    "POST /api/kitchen-look/read": ["family", () => {
+      store.setSetting("kitchen_look", null);
+      return homeChanged();
+    }],
     "PATCH /api/stock/:id": ["family", (c) => homeChanged(stock.change(c.params.id, c.body))],
     "POST /api/stock/:id/gone": ["family", (c) => homeChanged(stock.gone(c.params.id, c.body))],
     "POST /api/habits": ["family", (c) => homeChanged(lists.addHabit(c.body, c))],
@@ -596,7 +603,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         const url = new URL(request.url, "http://x");
         const reading = request.method === "GET" || request.method === "HEAD";
         // Tohyee's server has a key instead of a cookie, so there's no page to check it came from.
-        const forAi = door === "main" && url.pathname === "/api/kitchen/v1" && (request.method === "GET" || request.method === "POST");
+        const aiPhoto = door === "main" && reading && /^\/api\/kitchen\/v1\/photo\/([0-9a-f]{24})$/.exec(url.pathname);
+        const forAi = Boolean(aiPhoto) || (door === "main" && url.pathname === "/api/kitchen/v1" && (request.method === "GET" || request.method === "POST"));
         if (!reading && !forAi && request.headers.origin !== origin) return json(403, { error: "That didn't come from BooBooHome." });
 
         const cookieName = `${secure ? "__Host-" : ""}booboo${door === "home" ? "-screen" : ""}`;
@@ -674,6 +682,11 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         if (forAi) {
           workShare.check(request.headers.authorization, c.address);
           workShare.kitchenOnly();
+          if (aiPhoto) {
+            const body = await kitchenAi.photo(aiPhoto[1]);
+            response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, no-store" });
+            return response.end(request.method === "HEAD" ? undefined : body);
+          }
           if (reading) return json(200, kitchenAi.view());
           let asked;
           try {
@@ -725,6 +738,19 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           allow("signed");
           await library.setPoster(poster[1], await readBody(request, 2 * 1024 * 1024));
           return json(200, { ok: true });
+        }
+        // Photos taken on the Fridge page for the family's AI to look at.
+        if (url.pathname === "/api/kitchen-photos" && request.method === "POST") {
+          allow("family");
+          const more = { place: url.searchParams.get("place"), bin: url.searchParams.get("bin"), by: user ? user.name : "the kitchen" };
+          return json(201, homeChanged(await kitchenPhotos.add(await readBody(request, 12 * 1024 * 1024), more)));
+        }
+        const kitchenPhoto = reading && /^\/api\/kitchen-photos\/([0-9a-f]{24})\.jpg$/.exec(url.pathname);
+        if (kitchenPhoto) {
+          allow("family");
+          const body = await kitchenPhotos.read(kitchenPhoto[1]);
+          response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, no-store" });
+          return response.end(request.method === "HEAD" ? undefined : body);
         }
         const mealPicture = /^\/api\/meals\/(\d{1,9})\/picture$/.exec(url.pathname);
         if (mealPicture && request.method === "POST") {

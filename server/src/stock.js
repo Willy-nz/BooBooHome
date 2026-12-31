@@ -6,8 +6,12 @@ const { readItem, aisleOf } = require("./lists");
  * What's in the fridge, freezer and pantry, and how long each thing has left. A date from the pack is used when there is one.
  * Otherwise it's a guess from the sort of food, on the careful side, and the page says it's a guess. Raw meat, fish and
  * leftovers follow New Zealand Food Safety and US FoodSafety.gov storage times; the rest are ordinary keeping times.
+ * How it looked in a photo can only bring its time forward, never put it back: food can look fine and still make someone sick.
  */
-const PLACES = ["fridge", "freezer", "pantry"];
+const PLACES = ["fridge", "freezer", "bar", "pantry"];
+const BINS = [1, 2, 3, 4]; // the bar freezer's, from the top
+const frozen = (place) => place === "freezer" || place === "bar";
+const LOOKS = ["good", "ageing", "off"];
 // [name of its picture (public/kitchen/food/<name>.webp), words, a plain icon until there is one, where it goes, days in the fridge (or pantry), days once opened, risky when old]
 const FOODS = [
   ["leftovers", /\b(leftovers?|cooked rice|fried rice|takeaways?|stew|casserole|lasagne|curry(?! (paste|powder))|soup(?! mix)|bolognese|pasta bake|roast veg\w*)\b/i, "🍲", "fridge", 2, 2, true],
@@ -77,19 +81,22 @@ function shelfOf(name) {
 /** How long something has left: { left, of, guess, state }. left is null when it keeps. */
 function howLong(s, now = today()) {
   const f = foodOf(s.name);
-  if (s.place === "freezer") {
+  const off = s.looks === "off";
+  if (frozen(s.place)) {
     const left = daysBetween(now, addDays(s.since, FREEZER_DAYS));
-    return { left, of: FREEZER_DAYS, guess: true, state: left < 0 ? "old" : "fresh" };
+    return { left, of: FREEZER_DAYS, guess: true, state: off ? "bin" : left < 0 || s.looks === "ageing" ? "old" : "fresh" };
   }
   const ends = [];
   if (s.pack_date) ends.push([s.pack_date, false]);
   else if (f.days !== null) ends.push([addDays(s.since, f.days), true]);
   if (s.opened_on && f.opened !== null) ends.push([addDays(s.opened_on, f.opened), true]);
+  if (s.looks === "ageing") ends.push([addDays(s.looked_on, 1), true]);
+  if (off) ends.push([addDays(s.looked_on, -1), true]);
   if (!ends.length) return { left: null, of: null, guess: false, state: "keeps" };
   const [end, guess] = ends.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1] - b[1]))[0];
   const left = daysBetween(now, end);
   const past = !guess && s.pack_kind === "use" ? "bin" : f.risky ? "bin" : "check";
-  return { left, of: Math.max(1, daysBetween(s.since, end)), guess, state: left < 0 ? past : left === 0 ? "today" : left <= 2 ? "soon" : "fresh" };
+  return { left, of: Math.max(1, daysBetween(s.since, end)), guess, state: off ? "bin" : left < 0 ? past : left === 0 ? "today" : left <= 2 ? "soon" : "fresh" };
 }
 
 function makeStock(store) {
@@ -98,7 +105,7 @@ function makeStock(store) {
     if (!s) throw new Problem(404, "That has already gone.");
     return s;
   };
-  const show = (s) => ({ id: s.id, name: s.name, amount: s.amount, place: s.place, since: s.since, opened: s.opened_on, packDate: s.pack_date, packKind: s.pack_kind, art: foodOf(s.name).art, icon: foodOf(s.name).icon, shelf: shelfOf(s.name), ...howLong(s) });
+  const show = (s) => ({ id: s.id, name: s.name, amount: s.amount, place: s.place, bin: s.bin, since: s.since, sinceGuess: Boolean(s.since_guess), looks: s.looks, looksNote: s.looks_note, lookedOn: s.looked_on, opened: s.opened_on, packDate: s.pack_date, packKind: s.pack_kind, art: foodOf(s.name).art, icon: foodOf(s.name).icon, shelf: shelfOf(s.name), ...howLong(s) });
   const near = (v, label) => {
     const d = date(v, label);
     if (d > addDays(today(), 3650) || d < addDays(today(), -3650)) throw new Problem(400, `${label} looks wrong.`);
@@ -109,18 +116,25 @@ function makeStock(store) {
     const has = (k) => Object.hasOwn(b, k) && b[k] !== undefined;
     const name = has("name") || !was.id ? text(b.name, "What it is", { max: 120 }) : was.name;
     const place = has("place") && b.place ? oneOf(b.place, "Where it is", PLACES) : was.place || foodOf(name).place;
-    const moved = was.id && place !== was.place;
+    // From one freezer to the other, it has still been frozen as long.
+    const moved = was.id && place !== was.place && !(frozen(place) && frozen(was.place));
+    const looked = has("looks");
+    const looks = looked ? (b.looks ? oneOf(b.looks, "How it looks", LOOKS) : null) : moved ? null : was.looks ?? null;
+    const since = has("since") && b.since;
     const s = {
       name, place,
+      bin: place === "bar" ? Number(oneOf(String((has("bin") && b.bin) || was.bin || 1), "Which bin", BINS.map(String))) : null,
+      sinceGuess: since ? (b.sinceGuess === true ? 1 : 0) : moved ? 0 : was.since_guess || 0,
+      looks, looksNote: looks ? (looked ? text(b.looksNote, "What it looked like", { max: 200, optional: true }) : was.looks_note ?? null) : null, lookedOn: looks ? (looked ? today() : was.looked_on) : null,
       amount: has("amount") ? text(b.amount, "How much", { max: 60, optional: true }) : was.amount ?? null,
-      since: has("since") && b.since ? near(b.since, "The day it went in") : moved || !was.id ? today() : was.since,
+      since: since ? near(b.since, "The day it went in") : moved || !was.id ? today() : was.since,
       opened: has("opened") ? (b.opened === true ? today() : b.opened ? near(b.opened, "The day it was opened") : null) : was.opened_on ?? null,
       packDate: has("packDate") ? (b.packDate ? near(b.packDate, "The date on the pack") : null) : was.pack_date ?? null,
       packKind: has("packKind") && b.packKind ? oneOf(b.packKind, "The sort of date", ["use", "best"]) : was.pack_kind || "use",
     };
     for (const k of ["since", "opened"]) if (s[k] && s[k] > today()) throw new Problem(400, "That day hasn't come yet.");
     // The date on a pack is for the fridge. Once it's been frozen it doesn't mean anything.
-    if (moved && (place === "freezer" || was.place === "freezer") && !has("packDate")) s.packDate = null;
+    if (moved && (frozen(place) || frozen(was.place)) && !has("packDate")) s.packDate = null;
     return s;
   }
   const all = () => store.all("select * from stock where gone_at is null").map(show).sort((a, b) => (a.left ?? 9999) - (b.left ?? 9999) || a.name.localeCompare(b.name));
@@ -134,8 +148,8 @@ function makeStock(store) {
       if (!list.length || list.length > 100) throw new Problem(400, "Type what went in, up to 100 things at once.");
       const ids = store.tx(() => list.map((i) => {
         if (!i || typeof i !== "object") throw new Problem(400, "Type what went in.");
-        const s = read(typed && b.place ? { ...i, place: b.place } : i);
-        return Number(store.run("insert into stock (name, amount, place, since, opened_on, pack_date, pack_kind, added_by, created_at) values (?,?,?,?,?,?,?,?,?)", s.name, s.amount, s.place, s.since, s.opened, s.packDate, s.packKind, by, Date.now()).lastInsertRowid);
+        const s = read(typed && b.place ? { ...i, place: b.place, bin: b.bin } : i);
+        return Number(store.run("insert into stock (name, amount, place, bin, since, since_guess, opened_on, pack_date, pack_kind, looks, looks_note, looked_on, added_by, created_at) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", s.name, s.amount, s.place, s.bin, s.since, s.sinceGuess, s.opened, s.packDate, s.packKind, s.looks, s.looksNote, s.lookedOn, by, Date.now()).lastInsertRowid);
       }));
       store.run("delete from stock where gone_at < ?", Date.now() - 90 * 86400000);
       return { ids };
@@ -143,7 +157,7 @@ function makeStock(store) {
     change(id, b) {
       const was = row(id);
       const s = read(b, was);
-      store.run("update stock set name = ?, amount = ?, place = ?, since = ?, opened_on = ?, pack_date = ?, pack_kind = ? where id = ?", s.name, s.amount, s.place, s.since, s.opened, s.packDate, s.packKind, was.id);
+      store.run("update stock set name = ?, amount = ?, place = ?, bin = ?, since = ?, since_guess = ?, opened_on = ?, pack_date = ?, pack_kind = ?, looks = ?, looks_note = ?, looked_on = ? where id = ?", s.name, s.amount, s.place, s.bin, s.since, s.sinceGuess, s.opened, s.packDate, s.packKind, s.looks, s.looksNote, s.lookedOn, was.id);
       return show(row(id));
     },
     /** Eaten or thrown out. "back" undoes it. */
@@ -168,4 +182,4 @@ function makeStock(store) {
   };
   return api;
 }
-module.exports = { makeStock, howLong, foodOf, FOODS, PLACES };
+module.exports = { makeStock, howLong, foodOf, FOODS, PLACES, BINS };

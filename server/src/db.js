@@ -84,12 +84,15 @@ const MIGRATIONS = [
   create table habit_days (habit_id integer not null references habits(id) on delete cascade, date text not null, primary key (habit_id, date)) strict;
   `,
   // The fridge, freezer and pantry (stock.js). "since" is the day it went where it is; "pack_kind" is what the date on the pack says.
+  // "bar" is the bar freezer, with four bins. "looks" is how fresh the family's AI thought it looked in a photo, on looked_on.
+  // kitchen_photos are waiting for it to look at (kitchen-photos.js).
   `
   create table stock (
-    id integer primary key autoincrement, name text not null, amount text, place text not null check (place in ('fridge','freezer','pantry')),
-    since text not null, opened_on text, pack_date text, pack_kind text not null default 'use' check (pack_kind in ('use','best')),
+    id integer primary key autoincrement, name text not null, amount text, place text not null check (place in ('fridge','freezer','bar','pantry')), bin integer check (bin between 1 and 4),
+    since text not null, since_guess integer not null default 0, looks text check (looks in ('good','ageing','off')), looks_note text, looked_on text, opened_on text, pack_date text, pack_kind text not null default 'use' check (pack_kind in ('use','best')),
     gone_at integer, gone_how text, added_by text not null, created_at integer not null
   ) strict;
+  create table kitchen_photos (id text primary key, place text, bin integer, added_by text not null, created_at integer not null) strict;
   `,
 ];
 
