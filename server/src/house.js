@@ -5,7 +5,8 @@ const { cleanJpeg } = require("./photos");
 const { Problem } = require("./util");
 
 const SCENES = ["sunny", "sunset", "night", "cloudy", "rainy", "stormy"];
-const WET_NIGHT = "rainynight"; // the only one a set can go without: until there is one, a wet night shows the ordinary night
+// A set can go without these. Until there is one, the picture it names shows instead.
+const EXTRA = { rainynight: "night", stormynight: "rainynight", snowynight: "night", snowy: "cloudy" };
 const ICONS = ["180", "192", "512"];
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_ONE = 1024 * 1024;
@@ -41,8 +42,11 @@ function makeHouse(store) {
       }
       if (!given || given.booboohome !== "house-pictures" || !given.scenes) throw bad();
       const files = SCENES.map((name) => [`${name}.jpg`, cleanJpeg(picture(given.scenes[name]))]);
-      if (given.scenes[WET_NIGHT]) files.push([`${WET_NIGHT}.jpg`, cleanJpeg(picture(given.scenes[WET_NIGHT]))]);
-      else if (has() && fs.existsSync(path.join(dir, `${WET_NIGHT}.jpg`))) files.push([`${WET_NIGHT}.jpg`, fs.readFileSync(path.join(dir, `${WET_NIGHT}.jpg`))]);
+      for (const name of Object.keys(EXTRA)) {
+        const old = path.join(dir, `${name}.jpg`);
+        if (given.scenes[name]) files.push([`${name}.jpg`, cleanJpeg(picture(given.scenes[name]))]);
+        else if (has() && fs.existsSync(old)) files.push([`${name}.jpg`, fs.readFileSync(old)]);
+      }
       if (given.icons) {
         for (const size of ICONS) {
           const body = picture(given.icons[size]);
@@ -59,7 +63,7 @@ function makeHouse(store) {
     },
     /** Swaps one picture, from any ordinary photo or drawing. */
     async swap(name, data) {
-      if (!SCENES.includes(name) && name !== WET_NIGHT) throw new Problem(400, "Which picture is it?");
+      if (!SCENES.includes(name) && !Object.hasOwn(EXTRA, name)) throw new Problem(400, "Which picture is it?");
       if (!has()) throw new Problem(409, "Add the whole set of house pictures first.");
       const out = await require("sharp")(data, { failOn: "error", limitInputPixels: 80e6 }).rotate().flatten({ background: "#ffffff" }).resize(1600, 1600, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 82 }).toBuffer().catch(() => null);
       if (!out) throw new Problem(415, "That picture couldn't be read. Try another.");
@@ -78,10 +82,11 @@ function makeHouse(store) {
       try {
         return fs.readFileSync(path.join(dir, name));
       } catch {
-        return name === `${WET_NIGHT}.jpg` ? this.read("night.jpg") : null;
+        const scene = name.replace(/\.jpg$/, "");
+        return Object.hasOwn(EXTRA, scene) ? this.read(`${EXTRA[scene]}.jpg`) : null;
       }
     },
   };
 }
 
-module.exports = { makeHouse, SCENES };
+module.exports = { makeHouse, SCENES, EXTRA };

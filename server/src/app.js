@@ -670,7 +670,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
           return json(200, { house: house.at() });
         }
         // The family's own house: only for people signed in here and the linked screen.
-        const home = reading && /^\/house\/(sunny|sunset|night|rainynight|cloudy|rainy|stormy)\.jpg$/.exec(url.pathname);
+        const home = reading && /^\/house\/(sunny|sunset|night|rainynight|stormynight|snowynight|cloudy|rainy|stormy|snowy)\.jpg$/.exec(url.pathname);
         if (home) {
           allow("family");
           const body = house.read(`${home[1]}.jpg`);

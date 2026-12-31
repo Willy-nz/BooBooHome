@@ -538,12 +538,13 @@
     const at = d.getHours() * 60 + d.getMinutes();
     const up = minuteOf(day.sunrise, 7);
     const down = minuteOf(day.sunset, 19);
-    // Once it's dark it's the night picture, with rain in it when it's wet.
-    if (at < up - 30 || at > down + 30) return sky === "rain" || sky === "storm" ? "rainynight" : "night";
+    // Once it's dark it's the night picture, with its own rain, storm or snow.
+    if (at < up - 30 || at > down + 30) return { rain: "rainynight", storm: "stormynight", snow: "snowynight" }[sky] || "night";
     if (sky === "storm") return "stormy";
     if (sky === "rain") return "rainy";
+    if (sky === "snow") return "snowy";
     if (at < up + 30 || at > down - 60) return "sunset";
-    return sky === "cloud" || sky === "snow" ? "cloudy" : "sunny";
+    return sky === "cloud" ? "cloudy" : "sunny";
   }
   /** The house with the weather that's on it: the clock, the forecast and what to wear, all over its picture. */
   function houseWeatherTile() {
@@ -3333,7 +3334,7 @@
       houseSheet();
       toast("That one's swapped.");
     }));
-    const scenes = [["sunny", "Sunny"], ["cloudy", "Cloudy"], ["rainy", "Rainy"], ["stormy", "Stormy"], ["sunset", "Sunrise and sunset"], ["night", "Night"], ["rainynight", "Rainy night"]];
+    const scenes = [["sunny", "Sunny"], ["cloudy", "Cloudy"], ["rainy", "Rainy"], ["stormy", "Stormy"], ["snowy", "Snowy"], ["sunset", "Sunrise and sunset"], ["night", "Night"], ["rainynight", "Rainy night"], ["stormynight", "Stormy night"], ["snowynight", "Snowy night"]];
     sheet("House pictures", S.state.house ? [h("p", {}, "Tap one to swap it for a picture on this device."), one, h("div", { class: "hset" }, scenes.map(function (x) { return button("", [h("img", { src: "/house/" + x[0] + ".jpg?" + S.state.house, alt: "" }), h("span", { class: "small" }, x[1])], function () { which = x[0]; one.click(); }); }))] : null,
       h("p", { class: "small q" }, "They stay on your home server. Only your logins and the kitchen screen can see them."), input, add,
       S.state.house ? button("btn2 wide", "Take them out", confirming("Tap again to take them out", async function () { await api("DELETE", "/api/house"); closeSheet(); await load(); })) : null);

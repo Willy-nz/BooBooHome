@@ -5,7 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 const { start } = require("./helpers");
-const { SCENES } = require("../src/house");
+const { SCENES, EXTRA } = require("../src/house");
 
 const segment = (marker, body) => Buffer.concat([Buffer.from([0xff, marker]), Buffer.from([(body.length + 2) >> 8, (body.length + 2) & 255]), body]);
 const jpeg = (fill) => Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe1, Buffer.from("Exif\0\0 GPS here")), segment(0xdb, Buffer.alloc(65)), Buffer.from([0xff, 0xda]), Buffer.alloc(100, fill), Buffer.from([0xff, 0xd9])]);
@@ -61,10 +61,19 @@ test("one picture can be swapped, and a wet night has its own when there is one"
   assert.equal((await b.call("POST", "/api/house/secret", drawn)).status, 400);
   assert.equal((await b.call("POST", "/api/house/night", Buffer.from("no"))).status, 415);
   assert.ok([401, 403].includes((await screen.call("POST", "/api/house/night", drawn)).status));
+  // The others borrow the nearest one until they have their own.
+  assert.deepEqual(await get("stormynight"), await get("rainynight"));
+  assert.deepEqual(await get("snowynight"), await get("night"));
+  assert.deepEqual(await get("snowy"), await get("cloudy"));
   // A whole new set without one keeps it.
   const kept = await get("rainynight");
   await b.post("/api/house", set(2));
   assert.deepEqual(await get("rainynight"), kept);
+  // And one set can bring all ten.
+  const all = set(4);
+  Object.keys(EXTRA).forEach((n, i) => { all.scenes[n] = jpeg(10 + i).toString("base64"); });
+  assert.equal((await b.post("/api/house", all)).status, 200);
+  assert.equal(new Set(await Promise.all(Object.keys(EXTRA).map(async (n) => (await get(n)).toString("hex")))).size, 4);
 });
 
 test("a wrong or half-finished file changes nothing", async (t) => {
