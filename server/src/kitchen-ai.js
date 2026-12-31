@@ -25,7 +25,7 @@ function makeKitchenAi(store, { stock, lists, meals, photos }) {
     return {
       today: today(),
       stock: stock.all(),
-      photos: photos.all().map(({ id, place, bin, at }) => ({ id, place, bin, taken: new Date(at).toISOString() })),
+      photos: photos.all().filter((p) => !p.looked).map(({ id, place, bin, at }) => ({ id, place, bin, taken: new Date(at).toISOString() })),
       groceries: lists.all(null).groceries.map(({ id, name: what, amount, done: got }) => ({ id, name: what, amount, got })),
       dinners: plan.plan.filter((p) => p.slot === "dinner" && p.date >= today() && p.date <= addDays(today(), 13)).map((p) => ({ date: p.date, name: name(p) })),
       meals: plan.meals.map((m) => ({ name: m.name, ingredients: m.ingredients, minutes: m.minutes })),
@@ -48,9 +48,7 @@ function makeKitchenAi(store, { stock, lists, meals, photos }) {
       gone: gone.map((x) => { stock.gone(x && x.id, { how: x && x.how === "binned" ? "binned" : "used" }); return Number(x.id); }),
       groceriesAdded: shop.length ? lists.addGroceries({ items: shop.map(String) }, BY).added : 0,
     }));
-    const seen = photos.known(looked);
-    if (looked.length) store.setSetting("kitchen_look", { at: Date.now(), photos: seen.length, added: add.length, changed: alter.length, gone: gone.length, say });
-    photos.drop(seen);
+    if (looked.length) store.setSetting("kitchen_look", { at: Date.now(), photos: photos.looked(looked), added: add.length, changed: alter.length, gone: gone.length, say });
     if (key) {
       done.set(key, answer);
       if (done.size > 200) done.delete(done.keys().next().value);

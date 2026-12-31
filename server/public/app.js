@@ -1623,7 +1623,7 @@
     const strip = first.length ? h("section", { class: "card usefirst" }, h("b", {}, "Use first"), h("div", { class: "chips slide" }, first.slice(0, atScreen() ? 6 : 8).map(function (x) { return button("chip u-" + x.state, [foodPicture(x, "tiny"), x.name, h("span", { class: "small q" }, leftWords(x))], function () { stockSheet(x); }); }))) : null;
     if (atScreen()) return kpage("Fridge", h("div", { class: "fpage" }, strip, h("div", { class: "doors" }, fridgeFreezer(), foodDoor("bar", "Bar freezer"), foodDoor("pantry", "Pantry")), lookStrip()), null);
     const place = H.place === "pantry" || H.place === "bar" ? H.place : "fridge";
-    const waiting = S.home.kitchenPhotos.length;
+    const waiting = S.home.kitchenPhotos.filter(function (p) { return !p.looked; }).length;
     return ppage("Fridge", button("btn", "+ Add", function () { stockAddSheet(place === "fridge" ? undefined : place); }), foodTabs(), lookStrip(),
       button("btn2 wide", waiting ? plural(waiting, "photo") + " waiting for your AI" : "Take photos for your AI", function () { fridgePhotos(place); }), strip,
       h("div", { class: "chips" }, [["fridge", "Fridge and freezer"], ["bar", "Bar freezer"], ["pantry", "Pantry"]].map(function (p) { return button("chip", p[1], function () { H.place = p[0]; draw(); }, { "aria-pressed": String(place === p[0]) }); })), place === "fridge" ? fridgeFreezer() : foodDoor(place, place === "bar" ? "Bar freezer" : "Pantry"));
@@ -1664,12 +1664,15 @@
       toast(why ? (sent ? sent + " sent. " : "") + why : plural(sent, "photo") + " sent.");
     }));
     paintIt();
-    const waiting = S.home.kitchenPhotos;
+    const waiting = S.home.kitchenPhotos.filter(function (p) { return !p.looked; });
+    const looked = S.home.kitchenPhotos.filter(function (p) { return p.looked; });
+    const small = function (list) { return h("div", { class: "kphotos" }, list.map(function (p) { return h("div", {}, h("img", { src: "/api/kitchen-photos/" + p.id + ".jpg", alt: p.place ? "The " + placeName(p.place, p.bin) : "Shopping, or a mix" }), h("span", { class: "small one" }, p.place ? placeName(p.place, p.bin) : "a mix"), button("plus", "✕", doing(async function () { await change("DELETE", "/api/kitchen-photos/" + p.id); fridgePhotos(where); }), { "aria-label": "Delete this photo" })); })); };
     const admin = S.state.me && S.state.me.role === "admin";
     sheet("Photos for your AI", h("p", {}, "Open the door and take a few, close enough to read the labels. Dates on packs help most."), h("p", {}, h("b", {}, "What are they of?")), chips, pick, button("btn wide", "Take or choose photos", function () { pick.value = ""; pick.click(); }),
-      waiting.length ? [h("p", {}, h("b", {}, plural(waiting.length, "photo") + " waiting")), h("div", { class: "kphotos" }, waiting.map(function (p) { return h("div", {}, h("img", { src: "/api/kitchen-photos/" + p.id + ".jpg", alt: p.place ? "The " + placeName(p.place, p.bin) : "Shopping, or a mix" }), h("span", { class: "small one" }, p.place ? placeName(p.place, p.bin) : "a mix"), button("plus", "✕", doing(async function () { await change("DELETE", "/api/kitchen-photos/" + p.id); fridgePhotos(where); }), { "aria-label": "Delete this photo" })); })),
+      waiting.length ? [h("p", {}, h("b", {}, plural(waiting.length, "photo") + " waiting")), small(waiting),
         S.home.aiFridge ? h("p", {}, "Now tell your AI: “Look at my fridge photos.”") : h("div", {}, h("p", {}, "Your AI can't see these until it's allowed to use the fridge."), admin ? button("btn2 wide", "Let it", doing(aiFridgeSheet)) : h("p", { class: "small q" }, "Someone with an admin login can turn that on under More."))] : null,
-      h("p", { class: "small q" }, "Only for this. They're deleted once your AI has looked, or after two weeks."));
+      looked.length ? [h("p", {}, h("b", {}, "Already looked at")), small(looked)] : null,
+      h("p", { class: "small q" }, "Only for this. They go a day after your AI has looked, or after two weeks."));
   }
   function fridgeWidget(size) {
     const list = useFirst();

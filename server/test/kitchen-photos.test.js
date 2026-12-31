@@ -26,7 +26,7 @@ test("the bar freezer has four bins, and food stays frozen as long when it goes 
   assert.equal((await b.patch(`/api/stock/${ids[1]}`, { bin: 5 })).status, 400);
 });
 
-test("fridge photos: only the family and its AI, only while it's on, and gone once it has looked", async (t) => {
+test("fridge photos: only the family and its AI, only while it's on, and gone a day after it has looked", async (t) => {
   const s = await start(t);
   const { b } = await s.parent();
   const { b: screen } = await s.linkScreen(b);
@@ -67,7 +67,11 @@ test("fridge photos: only the family and its AI, only while it's on, and gone on
   const done = await ask("POST", "/api/kitchen/v1", { add: [{ name: "Carrots", since, sinceGuess: true, looks: "ageing", looksNote: "A bit bendy" }, { name: "Peas", place: "bar", bin: 2 }], photosDone: [id, "nope"], say: "Couldn't read the date on the ham." });
   assert.equal(done.status, 200, JSON.stringify(done.data));
   const home = (await b.get("/api/home")).data;
-  assert.equal(home.kitchenPhotos.length, 1);
+  assert.deepEqual(home.kitchenPhotos.map((p) => p.looked), [true, false]);
+  assert.equal((await ask("GET", "/api/kitchen/v1")).data.photos.length, 1, "it isn't asked to look twice");
+  assert.ok(fs.existsSync(kept), "the AI can't delete one");
+  s.store.run("update kitchen_photos set looked_at = ? where id = ?", Date.now() - 86400001, id);
+  assert.equal((await b.get("/api/home")).data.kitchenPhotos.length, 1);
   assert.ok(!fs.existsSync(kept));
   const { at, ...look } = home.kitchenLook;
   assert.ok(at);
@@ -79,6 +83,6 @@ test("fridge photos: only the family and its AI, only while it's on, and gone on
   assert.deepEqual([fine.looks, fine.looksNote, fine.left], [null, null, 17]);
   await b.post("/api/kitchen-look/read", {});
   assert.equal((await b.get("/api/home")).data.kitchenLook, null);
-  assert.equal((await b.del(`/api/kitchen-photos/${home.kitchenPhotos[0].id}`)).status, 200);
+  assert.equal((await b.del(`/api/kitchen-photos/${home.kitchenPhotos[1].id}`)).status, 200);
   assert.equal((await b.get("/api/home")).data.kitchenPhotos.length, 0);
 });

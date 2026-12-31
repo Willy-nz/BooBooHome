@@ -94,6 +94,8 @@ const MIGRATIONS = [
   ) strict;
   create table kitchen_photos (id text primary key, place text, bin integer, added_by text not null, created_at integer not null) strict;
   `,
+  // When the AI said it had finished with a photo. It goes a day later.
+  `alter table kitchen_photos add column looked_at integer;`,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */
