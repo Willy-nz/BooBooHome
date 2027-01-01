@@ -25,7 +25,7 @@ The fridge is a slim brushed-steel one with the freezer on top. The steel outsid
 - Keep them plain and light: dark writing goes on top.
 - They get stretched to fit different screens. Leave out round lights, dials and anything else that looks wrong when it's stretched.
 
-Done (0.13.1): `fridge.webp`, `freezer.webp` and `bar.webp`, cut from drawings of the whole open fridge and freezer. Still to draw: `pantry.webp`, and the food.
+Done (0.13.1): `fridge.webp`, `freezer.webp` and `bar.webp`, cut from drawings of the whole open fridge and freezer. `pantry.webp` (0.14.0) the same way. Still to draw: the food.
 
 ## The food
 
