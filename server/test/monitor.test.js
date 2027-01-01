@@ -44,6 +44,9 @@ test("says what's running, and how busy the computer is", async (t) => {
   assert.ok(c.cpu >= 0 && c.cpu <= 100);
   assert.ok(c.memory.used > 0 && c.memory.used < c.memory.total);
   assert.ok(c.upMinutes >= 0);
+  assert.ok(c.history.length > 0);
+  assert.equal(c.history.at(-1).cpu, c.cpu);
+  assert.ok(c.history.every((s) => s.at > 0 && s.ram >= 0 && s.ram <= 100));
   up.tohyee = "degraded";
   s = await look();
   assert.equal(s.tohyee.state, "trouble");
@@ -90,6 +93,8 @@ test("what Plex is streaming: shows, live TV and music", async (t) => {
   const [show, live, song] = p.streams;
   assert.deepEqual([show.title, show.about, show.who, show.where, show.converting, show.at, show.seconds], ["Pretend Show", "Season 2, episode 5, The One Made Up", "Sam", "Lounge TV", true, 600, 1800]);
   assert.equal((await b.get(show.art)).status, 200);
+  assert.deepEqual([show.method, live.method, song.method], ["Video transcode", "Audio transcode", ""]);
+  assert.deepEqual([show.status, live.status, song.status], ["playing", "paused", ""]);
   assert.deepEqual([live.kind, live.away, live.paused, live.converting, live.art, live.where], ["Live TV", true, true, false, null, "Plex Web"]);
   assert.deepEqual([song.title, song.about, song.kind], ["Puddles", "The Made Ups", "Music"]);
   assert.ok(!JSON.stringify(p).includes(px.TOKEN));
@@ -108,4 +113,18 @@ test("only admins and the linked kitchen screen can see it", async (t) => {
   await s.join(member, (await s.b.post("/api/logins/invite", { name: "Sam", role: "member" })).data.link.split("#join=")[1], "sam");
   assert.equal((await member.get("/api/monitor")).status, 403);
   for (const door of ["main", "home"]) assert.equal((await s.browser(door).get("/api/monitor")).status, 401);
+});
+
+test("Plex uses the selected file and only reports known playback details", async (t) => {
+  const { link, look, px } = await computer(t);
+  await link();
+  px.streams = [
+    { Media: [{}, { selected: 1, Part: [{ decision: "directplay" }] }], Session: { bandwidth: "8200" } },
+    { Media: [{ Part: [{ Stream: [{ streamType: 1, decision: "copy" }] }] }], Player: { state: "buffering" } },
+    { Media: [{ Part: [{ Stream: [{ streamType: 1, decision: "transcode" }] }] }], Session: { bandwidth: "unknown" } },
+  ];
+  const [direct, copy, video] = (await look()).plex.streams;
+  assert.deepEqual([direct.method, direct.kbps], ["Direct Play", 8200]);
+  assert.deepEqual([copy.method, copy.status], ["Direct Stream", "buffering"]);
+  assert.deepEqual([video.method, video.converting, video.kbps], ["Video transcode", true, null]);
 });

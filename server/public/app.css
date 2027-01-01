@@ -238,10 +238,36 @@ label.f>span{display:block;margin-bottom:.3rem}
 .light{display:inline-block;width:.8rem;height:.8rem;border-radius:50%;background:#4F8A5B;flex:none}
 .light.down,.light.trouble{background:#C0703A}.light.unsure{background:#9A94AE}.slim .light{margin-right:.6rem}
 .bar{height:.55rem;border-radius:99px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;border-radius:99px;background:var(--dark)}
-.stream{border-top:1.5px solid var(--soft);padding-top:.75rem;align-items:flex-start}.stream .bar{margin-top:.4rem;height:.35rem}
-.smon{display:grid;grid-template-columns:minmax(0,1fr);grid-gap:.8rem}
-.kitchen .smon{flex:1;min-height:0;overflow-y:auto;grid-template-columns:repeat(2,minmax(0,1fr));align-content:start}
-.kitchen .smon .full{grid-column:1/-1}
+.smon{display:grid;grid-template-columns:minmax(0,1fr);grid-gap:.8rem;align-items:start;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kitchen .smon{flex:1;min-height:0;overflow-y:auto;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-content:start}
+.smon .full{grid-column:1/-1}
+.mon-system>.card+.card{margin-top:.8rem}
+.mon-title{display:block;font-size:1.35rem;line-height:1.2}
+.mon-label{color:var(--dark);font-size:.77rem;letter-spacing:.08em;text-transform:uppercase;font-weight:750}
+.plex-mark{display:inline-block;margin-left:.18em;width:.42em;height:.72em;background:#eaa515;clip-path:polygon(0 0,55% 0,100% 50%,55% 100%,0 100%,45% 50%)}
+.stream,.mon-service{margin-top:.9rem;border-top:1.5px solid var(--soft);padding-top:.9rem}
+.mon-media{display:flex;align-items:center}
+.mon-media .grow{margin-left:.85rem}
+.mon-hot{color:#994019}
+.night .mon-hot{color:#ffc197}
+.kitchen .stream{position:relative;padding-left:6.5rem;min-height:9.4rem}
+.kitchen .mon-media .grow{margin-left:0}
+.kitchen .stream .poster{position:absolute;left:0;top:.9rem}
+.kitchen .stream .timeline,.kitchen .stream .playback{margin-top:.45rem}
+.cover.poster{width:5.6rem;height:8.4rem;padding:0;display:flex;align-items:center;justify-content:center;color:var(--dark);border-radius:.65rem}
+.cover.album{height:5.6rem}
+.stream .mon-title{margin:.25rem 0;font-size:1.2rem}
+.mon-viewer{margin-top:.5rem;font-weight:650}
+.timeline,.playback{margin-top:.7rem}
+.timeline .bar{height:.4rem;margin-bottom:.3rem}
+.plex-panel .bar i{background:#eaa515}
+.playback{border-radius:.55rem;padding:.4rem .65rem;background:var(--sunken);color:var(--dark)}
+.mon-stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-gap:1rem;margin:.9rem 0 .5rem}
+.mon-metric svg{display:block;color:var(--dark);margin:.25rem 0}
+.mon-value{display:block;font-size:2rem;line-height:1.15;letter-spacing:-.04em}
+.mon-scale{text-align:center;font-size:.76rem}
+.phone .poster{width:4.6rem;height:6.9rem}
+.phone .album{height:4.6rem}
 /* Heat pumps */
 .heat>*+*{margin-top:.75rem}
 .kitchen .heat{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}

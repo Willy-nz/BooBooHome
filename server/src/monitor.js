@@ -13,6 +13,8 @@ const totals = () => os.cpus().reduce((t, c) => ({ idle: t.idle + c.times.idle, 
 
 function makeMonitor({ fetch, plex, tohyeeUrl, onChange }) {
   const seen = new Map(); // id -> { state, since, misses, told }
+  // Keep five minutes in memory, including when nobody has the page open.
+  const history = [];
   let cpu = null;
   let before = totals();
   let last = null; // { at, value }
@@ -22,6 +24,9 @@ function makeMonitor({ fetch, plex, tohyeeUrl, onChange }) {
     const now = totals();
     if (now.all > before.all) cpu = Math.round(Math.max(0, Math.min(1, 1 - (now.idle - before.idle) / (now.all - before.all))) * 100);
     before = now;
+    const at = Date.now();
+    if (cpu !== null) history.push({ at, cpu, ram: Math.round(100 * (1 - os.freemem() / os.totalmem())) });
+    while (history.length && history[0].at < at - 300000) history.shift();
   }
   async function ask(url) {
     try {
@@ -83,7 +88,7 @@ function makeMonitor({ fetch, plex, tohyeeUrl, onChange }) {
     async view() {
       if (!last || Date.now() - last.at > 3000) await lookOnce();
       const total = os.totalmem();
-      return { ...last.value, computer: { cpu, memory: { total, used: total - os.freemem() }, upMinutes: Math.round(os.uptime() / 60) } };
+      return { ...last.value, checkedAt: last.at, computer: { cpu, history: history.slice(), memory: { total, used: total - os.freemem() }, upMinutes: Math.round(os.uptime() / 60) } };
     },
     poll: () => lookOnce().catch(() => {}),
     look: lookOnce,

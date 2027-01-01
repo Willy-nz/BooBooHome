@@ -19,6 +19,30 @@ function suits(media, part) {
   return !(Number(sound.bitDepth) > (["flac", "m4a", "mp4"].includes(kind) ? 24 : 16) && ["flac", "m4a", "mp4", "wav", "aiff"].includes(kind));
 }
 
+function playback(e) {
+  const change = e.TranscodeSession || {};
+  const selected = (items) => {
+    if (!Array.isArray(items)) return null;
+    return items.length === 1 ? items[0] : items.find((item) => item && ["1", "true"].includes(String(item.selected)));
+  };
+  const media = selected(e.Media);
+  const part = selected(media && media.Part);
+  const decision = (type) => {
+    const stream = part && Array.isArray(part.Stream) && selected(part.Stream.filter((s) => s && Number(s.streamType) === type));
+    return stream && stream.decision;
+  };
+  const video = change.videoDecision || decision(1);
+  const audio = change.audioDecision || decision(2);
+  const bandwidth = Number(e.Session && e.Session.bandwidth);
+  // A missing transcode session alone does not prove Direct Play.
+  let method = "";
+  if (video === "transcode") method = "Video transcode";
+  else if (audio === "transcode") method = "Audio transcode";
+  else if (video === "copy" || audio === "copy" || (part && part.decision === "copy")) method = "Direct Stream";
+  else if (part && part.decision === "directplay") method = "Direct Play";
+  return { method, converting: video === "transcode", kbps: Number.isFinite(bandwidth) && bandwidth > 0 ? bandwidth : null };
+}
+
 function makePlex(store, { fetch, version }) {
   const link = () => store.setting("plex"); // { token (sealed), url, name, id }
   let pending = null; // { id, until }
@@ -221,7 +245,6 @@ function makePlex(store, { fetch, version }) {
       }
       return list.slice(0, 30).map((e) => {
         const player = e.Player || {};
-        const change = e.TranscodeSession;
         const live = String(e.live) === "1" || e.live === true;
         const track = e.type === "track";
         const picture = /^\d{1,12}$/.test(String(e.ratingKey)) && (track ? [e.thumb, e.parentThumb] : [e.grandparentThumb, e.thumb]).find((t) => /^\/[A-Za-z0-9/_:.-]+$/.test(t || ""));
@@ -231,9 +254,9 @@ function makePlex(store, { fetch, version }) {
           title: String((!track && e.grandparentTitle) || e.title || "Something"), about: [episode, track ? e.grandparentTitle : e.grandparentTitle ? e.title : e.year].filter(Boolean).join(", "),
           kind: live ? "Live TV" : { movie: "Movie", episode: "TV show", track: "Music", photo: "Photo" }[e.type] || "Video",
           who: String((e.User && e.User.title) || ""), where: String(player.title || player.product || ""), away: ["0", "false"].includes(String(player.local)),
-          paused: player.state === "paused", at: Math.round((e.viewOffset || 0) / 1000), seconds: live ? 0 : Math.round((e.duration || 0) / 1000),
+          status: ["playing", "paused", "buffering"].includes(player.state) ? player.state : "", paused: player.state === "paused", at: Math.round((e.viewOffset || 0) / 1000), seconds: live ? 0 : Math.round((e.duration || 0) / 1000),
           // Changing the picture is the heavy work; changing only the sound is light.
-          converting: Boolean(change && change.videoDecision === "transcode"), art: picture ? `/api/music/art/${e.ratingKey}` : null,
+          ...playback(e), art: picture ? `/api/music/art/${e.ratingKey}` : null,
         };
       });
     },
