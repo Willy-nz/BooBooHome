@@ -54,7 +54,7 @@ namespace BooBooHome.Tray
                     window.Tool = delegate(string action, Action done) { RunTool(action, null, done); };
                     window.PickFolder = PickFolder;
                     // As base64, so no name can be read as anything else by the script.
-                    window.LoginTool = delegate(string job, Action<string> got, Action done) { RunTool("logins", null, done, " -Job " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(job)), got); };
+                    window.LoginTool = delegate(string what, Action<string> got, Action done) { RunTool("logins", null, done, " -Job " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(what)), got); };
                     var handle = window.Handle; // so other threads can reach it before it's first shown
                     icon.Icon = new Icon(stream, SystemInformation.SmallIconSize);
                     icon.Text = Title;
