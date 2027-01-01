@@ -109,6 +109,13 @@ const MIGRATIONS = [
     taken integer not null, added_at integer not null, added_by text not null, focus text, file text not null, binned_at integer not null, binned_by text not null
   ) strict;
   `,
+  // A photo cropped for posting is a new file. "crop_of" is the one it was cut from, and "crop" the shape (library.js).
+  `
+  alter table library add column crop_of text;
+  alter table library add column crop text;
+  alter table library_bin add column crop_of text;
+  alter table library_bin add column crop text;
+  `,
 ];
 
 /** Opens (or makes) the family's database in dataDir. */

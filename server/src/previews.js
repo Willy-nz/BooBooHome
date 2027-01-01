@@ -9,6 +9,30 @@ const { cleanJpeg } = require("./photos");
 const SIZES = { s: [480, 74], l: [1920, 84], b: [48, 60] }; // b: a soft backdrop, for behind a photo that doesn't fill the screen
 const BIGGEST = 250 * 1024 * 1024;
 const TINY = 240;
+/** The colour profile inside an iPhone's HEIC photo, which says how strong its colours are. Null when there isn't one. */
+function heicColours(data) {
+  const at = data.subarray(0, 1024 * 1024).indexOf("colrprof", 0, "latin1");
+  if (at < 0 || at + 48 > data.length) return null;
+  const size = data.readUInt32BE(at + 8);
+  const icc = data.subarray(at + 8, at + 8 + size);
+  return size > 128 && icc.length === size && icc.toString("latin1", 36, 40) === "acsp" ? Buffer.from(icc) : null;
+}
+/** Puts a colour profile in a JPEG as it is, without changing a single colour. */
+function withColours(jpeg, icc) {
+  if (!icc || icc.length > 65000) return jpeg;
+  const head = Buffer.alloc(18);
+  head.writeUInt16BE(0xffe2, 0);
+  head.writeUInt16BE(icc.length + 16, 2);
+  head.write("ICC_PROFILE\0", 4, "latin1");
+  head[16] = head[17] = 1;
+  return Buffer.concat([jpeg.subarray(0, 2), head, icc, jpeg.subarray(2)]);
+}
+/** Where a crop sits. x and y are how far along the spare room it is (0 to 100), and zoom how much closer than the biggest that fits. */
+function cropBox(width, height, ratio, { x, y, zoom }) {
+  const w = Math.max(1, Math.min(width, Math.round(Math.min(width, height * ratio) / zoom)));
+  const h = Math.max(1, Math.min(height, Math.round(w / ratio)));
+  return { left: Math.round((width - w) * x / 100), top: Math.round((height - h) * y / 100), width: w, height: h };
+}
 /** Whether two are the same picture, saved twice. No small part of one may differ: another name on the same order card is another picture. */
 function samePicture(a, b) {
   if (Math.abs(a.shape / b.shape - 1) > 0.02) return false;
@@ -134,6 +158,45 @@ function makePreviews(dir) {
       const { width, height } = await tool()(small, { failOn: "none" }).metadata();
       return { shape: width / height, px: await tool()(small, { failOn: "none" }).toColourspace("srgb").removeAlpha().resize(TINY, TINY, { fit: "fill" }).raw().toBuffer() };
     },
+    /** How wide a photo is for its height, and a good place for a crop of this shape: what stands out most stays in. */
+    async suggest(row, file, ratio) {
+      const small = await this.get(row, file, "s");
+      const { width, height } = await tool()(small, { failOn: "none" }).metadata();
+      const box = cropBox(width, height, ratio, { x: 50, y: 50, zoom: 1 });
+      const { info } = await tool()(small, { failOn: "none" }).resize(box.width, box.height, { fit: "cover", position: tool().strategy.attention }).raw().toBuffer({ resolveWithObject: true });
+      const part = (off, room) => (room < 2 ? 50 : Math.max(0, Math.min(100, Math.round(Math.abs(off || 0) / room * 100))));
+      return { shape: width / height, x: part(info.cropOffsetLeft, width - box.width), y: part(info.cropOffsetTop, height - box.height) };
+    },
+    /** Cuts a photo at full size into a new JPEG. The colours stay exactly as they were; where it was taken is left out. */
+    crop: (file, ratio, where, taken) => later(async () => {
+      if ((await fs.promises.stat(file)).size > BIGGEST) throw new Problem(413, "That photo is too big to crop here.");
+      const data = await fs.promises.readFile(file);
+      try {
+        const heic = data.toString("latin1", 4, 8) === "ftyp" && !/avi[fs]/.test(data.toString("latin1", 8, 12));
+        let picture, width, height, icc;
+        if (heic) {
+          const raw = await openHeic(data);
+          ({ width, height } = raw);
+          icc = heicColours(data);
+          picture = tool()(Buffer.from(raw.data), { raw: { width, height, channels: 4 } });
+        } else {
+          const about = await tool()(data, { failOn: "none" }).metadata();
+          const turned = about.orientation >= 5;
+          width = turned ? about.height : about.width;
+          height = turned ? about.width : about.height;
+          icc = about.space === "srgb" && about.channels >= 3 ? about.icc || null : null;
+          picture = tool()(data, { failOn: "none", ignoreIcc: Boolean(icc) }).rotate();
+        }
+        const d = new Date(taken);
+        const two = (n) => String(n).padStart(2, "0");
+        const when = `${d.getFullYear()}:${two(d.getMonth() + 1)}:${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
+        const out = await picture.extract(cropBox(width, height, ratio, where)).flatten({ background: "#ffffff" }).toColourspace("srgb").withExif({ IFD2: { DateTimeOriginal: when } }).jpeg({ quality: 93, chromaSubsampling: "4:4:4" }).toBuffer();
+        return withColours(out, icc);
+      } catch (error) {
+        if (error instanceof Problem) throw error;
+        throw new Problem(415, "That one can't be cropped here. It's safe just as it was.");
+      }
+    }),
     /** A video's picture, made by a phone from the video itself. */
     async setPoster(id, data) {
       const out = await tool()(data, { failOn: "error", limitInputPixels: 20e6 }).flatten({ background: "#000000" }).resize(960, 960, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 78 }).toBuffer().catch(() => null);
@@ -147,4 +210,4 @@ function makePreviews(dir) {
     close: () => worker && worker.terminate(),
   };
 }
-module.exports = { makePreviews, samePicture };
+module.exports = { makePreviews, samePicture, heicColours, withColours };

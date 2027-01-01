@@ -2635,8 +2635,9 @@
     const act = function (label, work, cls) { return button(cls || "btn2", label, work, { disabled: !n }); };
     return h("div", { class: "pickbar", id: "pickbar" }, h("div", { class: "phone-wide" }, h("p", { class: "small", "aria-live": "polite" }, n ? h("b", {}, n + " chosen") : "Tap photos, or slide across them"),
       h("div", { class: "row" }, L.tab === "frame" ? act("Take off the frame", doing(function () { return takeOffFrame(list); }), "btn grow") : [
-        act(onFrame ? "Off frame" : "♥ Frame", doing(function () { return heart(photos, !onFrame); }), "btn grow"),
+        act(onFrame ? "Off frame" : "Frame", doing(function () { return heart(photos, !onFrame); }), "btn grow"),
         act("Move", function () { moveSheet(list); }, "btn2 grow"), act("Save", doing(function () { return saveOut(list); }), "btn2 grow"),
+        button("btn2 grow", "Crop", function () { cropPage(photos); }, { disabled: !photos.length }),
         S.state.me.role === "admin" ? act("Delete", function () { deleteSheet(list); }, "btn2 grow") : null])));
   }
 
@@ -2822,6 +2823,7 @@
       put(foot, x.copy ? [act("⤢", "Fit", function () { fitSheet(x); }), act("✕", "Take off", doing(async function () { await takeOffFrame([x]); show(); }))] : [
         x.kind === "photo" ? act(x.onFrame ? "♥" : "♡", "Frame", doing(async function () { await heart([x], !x.onFrame); show(); }), x.onFrame) : null,
         x.kind === "photo" && x.onFrame ? act("⤢", "Fit", function () { fitSheet(x); }) : null,
+        x.kind === "photo" ? act("▣", "Crop", function () { cropPage([x]); }) : null,
         act("→", "Move", function () { moveSheet([x], gone); }), act("↓", "Save", doing(function () { return saveOut([x]); })),
         S.state.me.role === "admin" ? act("✕", "Delete", function () { deleteSheet([x], gone); }) : null]);
     };
@@ -2915,6 +2917,143 @@
       v.onloadeddata = function () { v.onseeked = function () { posterFrom(v).then(end); }; v.currentTime = Math.min(0.5, (v.duration || 1) / 3); };
       v.src = url;
     });
+  }
+
+  /* ---- Cropping for posts: the server suggests where, a person checks, and each one becomes a new photo ---- */
+  const SHAPES = [["4x5", "4:5 post", 4 / 5, "Instagram 4x5"], ["9x16", "9:16 story", 9 / 16, "Stories 9x16"], ["1x1", "Square", 1, "Square 1x1"]];
+  /** Puts a photo in its box so what shows is just what will be saved. */
+  function placeCrop(img, c, ratio) {
+    const w = Math.min(c.shape, ratio) / c.zoom / c.shape; // how much of the photo's width and height is kept
+    const t = Math.min(1, c.shape / ratio) / c.zoom;
+    img.style.width = 100 / w + "%";
+    img.style.height = 100 / t + "%";
+    img.style.left = -(1 - w) * c.x / w + "%";
+    img.style.top = -(1 - t) * c.y / t + "%";
+    return { w: w, t: t };
+  }
+  function cropPage(chosen) {
+    const list = chosen.slice(0, 100);
+    let shape = SHAPES[0];
+    try { shape = SHAPES.filter(function (s) { return s[0] === localStorage.getItem("booboo-crop"); })[0] || shape; } catch (e) { /* the first */ }
+    let at = {}; // id -> where its crop is
+    let turn = 0;
+    const body = h("div", { class: "cbody" });
+    const foot = h("div", { class: "cfoot" });
+    const close = function () { turn += 1; closeLayer(); };
+    const view = h("div", { class: "cropper", role: "dialog", "aria-modal": "true", "aria-label": "Crop", tabindex: "-1" },
+      h("div", { class: "row ctop" }, bigger("Crop " + plural(list.length, "photo"), 1.5), h("span", { class: "grow" }), button("btn2", "Close", close)), body, foot);
+    const ready = function () { return list.filter(function (x) { return at[x.id] && !at[x.id].why; }); };
+    const box = function (x, size, cls) {
+      const b = h("div", { class: "cbox " + (cls || "") });
+      b.style.paddingTop = 100 / shape[2] + "%";
+      const img = h("img", { src: pictureOf(x, size), alt: "", draggable: "false" });
+      b.appendChild(img);
+      return { el: b, img: img };
+    };
+    const grid = function () {
+      clear(body);
+      clear(foot);
+      put(body, [h("div", { class: "chips" }, SHAPES.map(function (s) { return button("chip", s[1], function () { if (s === shape) return; shape = s; try { localStorage.setItem("booboo-crop", s[0]); } catch (e) { /* this time only */ } at = {}; grid(); ask(); }, { "aria-pressed": String(s === shape) }); })),
+        h("p", { class: "small q" }, "This is what gets kept. " + (list.length > 1 ? "Tap one to change it. “Cuts” is how much of the photo is left out." : "Tap it to change it.")), chosen.length > list.length ? h("p", { class: "small" }, "The first 100. Do the rest after.") : null,
+        h("div", { class: "cgrid" + (list.length === 1 ? " one" : "") }, list.map(function (x) {
+          const c = at[x.id];
+          if (!c) return h("div", { class: "cbox wait" });
+          if (c.why) return h("div", { class: "ccell" }, h("p", { class: "small q" }, x.name + ": " + c.why));
+          const b = box(x, "s");
+          placeCrop(b.img, c, shape[2]);
+          return button("ccell", [b.el, c.cut >= 20 && !c.seen ? h("span", { class: "ccut small" }, "Cuts " + c.cut + "%") : null], function () { adjust(x); }, { "aria-label": "Change how " + x.name + " is cropped" });
+        }))]);
+      [].forEach.call(body.querySelectorAll(".wait"), function (n) { n.style.paddingTop = 100 / shape[2] + "%"; });
+      const n = ready().length;
+      const waiting = list.some(function (x) { return !at[x.id]; });
+      put(foot, [button("btn wide", waiting ? "Getting them ready…" : n ? "Save " + plural(n, "crop") : "Nothing to save", doing(save), { disabled: waiting || !n }), h("p", { class: "small q" }, "Saved as new photos. Your originals stay just as they are.")]);
+    };
+    /** Asks for a few at a time, so the first ones show quickly. */
+    const ask = async function () {
+      const mine = (turn += 1);
+      for (let i = 0; i < list.length; i += 6) {
+        const part = list.slice(i, i + 6);
+        let got;
+        try { got = (await api("POST", "/api/library/crops", { shape: shape[0], ids: part.map(function (x) { return x.id; }) })).items; } catch (e) { note(e); got = part.map(function (x) { return { id: x.id, why: e.message }; }); }
+        if (mine !== turn) return;
+        got.forEach(function (c) { at[c.id] = c; });
+        if (!body.querySelector(".cadjust")) { const y = body.scrollTop; grid(); body.scrollTop = y; }
+      }
+    };
+    /** One, big: drag to move it, pinch or slide to go closer. */
+    const adjust = function (x) {
+      const c = Object.assign({}, at[x.id]);
+      const y = body.scrollTop;
+      const back = function () { grid(); body.scrollTop = y; };
+      const b = box(x, "l", "cbig");
+      b.img.style.backgroundImage = "url(" + pictureOf(x, "s") + ")";
+      const size = h("input", { type: "range", min: "1", max: "4", step: "0.01", value: c.zoom, "aria-label": "Closer" });
+      const paint = function () { b.kept = placeCrop(b.img, c, shape[2]); };
+      /** Goes closer around the middle of what's showing, so it doesn't slide away. */
+      const closer = function (z) {
+        const was = b.kept;
+        const middle = [(1 - was.w) * c.x / 100 + was.w / 2, (1 - was.t) * c.y / 100 + was.t / 2];
+        c.zoom = Math.max(1, Math.min(4, z));
+        size.value = c.zoom;
+        paint();
+        const along = function (m, kept, from) { return 1 - kept < 0.001 ? from : Math.max(0, Math.min(100, (m - kept / 2) / (1 - kept) * 100)); };
+        c.x = along(middle[0], b.kept.w, c.x);
+        c.y = along(middle[1], b.kept.t, c.y);
+        paint();
+      };
+      size.addEventListener("input", function () { closer(+size.value); });
+      const fingers = {};
+      let g = null;
+      const span = function () { const p = Object.keys(fingers).map(function (k) { return fingers[k]; }); return p.length < 2 ? 0 : Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); };
+      const begin = function (e) { g = { x: e.clientX, y: e.clientY, cx: c.x, cy: c.y, zoom: c.zoom, span: span() }; };
+      b.el.addEventListener("pointerdown", function (e) { fingers[e.pointerId] = { x: e.clientX, y: e.clientY }; try { b.el.setPointerCapture(e.pointerId); } catch (n) { /* fine */ } begin(e); });
+      b.el.addEventListener("pointermove", function (e) {
+        if (!fingers[e.pointerId] || !g) return;
+        fingers[e.pointerId] = { x: e.clientX, y: e.clientY };
+        if (g.span) return closer(g.zoom * span() / g.span);
+        const r = b.el.getBoundingClientRect();
+        const move = function (from, moved, across, kept) { const room = (1 / kept - 1) * across; return room < 1 ? from : Math.max(0, Math.min(100, from - moved / room * 100)); };
+        c.x = move(g.cx, e.clientX - g.x, r.width, b.kept.w);
+        c.y = move(g.cy, e.clientY - g.y, r.height, b.kept.t);
+        paint();
+      });
+      const up = function (e) { delete fingers[e.pointerId]; g = null; const left = Object.keys(fingers)[0]; if (left) begin({ clientX: fingers[left].x, clientY: fingers[left].y }); };
+      b.el.addEventListener("pointerup", up);
+      b.el.addEventListener("pointercancel", up);
+      clear(body);
+      clear(foot);
+      const wide = h("div", { class: "cadjust" }, b.el);
+      wide.style.maxWidth = "min(100%, " + 56 * shape[2] + "vh)";
+      put(body, [wide, h("label", { class: "row csize" }, h("span", { class: "small" }, "Closer"), size), h("p", { class: "small q" }, "Drag the photo to move it.")]);
+      put(foot, [h("div", { class: "row" }, button("btn2 grow", "Leave it out", function () { list.splice(list.indexOf(x), 1); if (!list.length) return close(); back(); }), button("btn grow", "Done", function () { c.seen = true; at[x.id] = c; back(); }))]);
+      paint();
+    };
+    const save = async function () {
+      const todo = ready();
+      const made = [];
+      let why = "";
+      const mine = (turn += 1);
+      for (let i = 0; i < todo.length; i += 1) {
+        foot.firstChild.textContent = "Saving " + (i + 1) + " of " + todo.length + "…";
+        const c = at[todo[i].id];
+        try { made.push(await api("POST", "/api/library/crop", { id: c.id, shape: shape[0], x: c.x, y: c.y, zoom: c.zoom })); at[c.id] = { id: c.id, why: "Saved." }; } catch (e) { if (e.code === "signed_out") throw e; why = e.message; }
+        if (mine !== turn) break;
+      }
+      freshPhotos();
+      drawPhotos();
+      if (mine !== turn) return void (made.length && toast(plural(made.length, "crop") + " saved."));
+      clear(body);
+      clear(foot);
+      const failed = todo.length - made.length;
+      const album = made.length ? made[0].album : "";
+      put(body, [bigger(made.length ? plural(made.length, "crop") + " saved." : "None saved.", 1.6), made.length ? h("p", {}, "They're in the album “" + album + "”.") : null, failed ? h("p", { class: "warn" }, failed + " couldn't be done. " + why) : null,
+        h("div", { class: "cgrid" + (made.length === 1 ? " one" : "") }, made.map(function (x) { const b = box(x, "s", "whole"); return b.el; }))]);
+      put(foot, [made.length ? button("btn wide", "Save to this phone", doing(function () { return saveOut(made); })) : null, failed ? button("btn2 wide", "Try the others again", function () { ask(); }) : null,
+        made.length ? button("btn2 wide", "See the album", function () { close(); stopPicking(); Object.assign(L, { album: album, month: "", only: "" }); freshPhotos(); draw(); window.scrollTo(0, 0); }) : null]);
+    };
+    openLayer(view, function (e) { if (e.key === "Escape") close(); });
+    grid();
+    ask();
   }
 
   /** How a photo sits on the kitchen screen, shown in the screen's own shape. */

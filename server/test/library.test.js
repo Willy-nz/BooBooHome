@@ -485,6 +485,117 @@ test("deleted photos can be put back for 30 days, or be got rid of sooner", asyn
   assert.deepEqual(x.files(path.join(x.top, "new")).filter((f) => f.startsWith(".deleted")), []);
 });
 
+/** A photo in four coloured quarters, as an iPhone saves its colours (Display P3). */
+async function quarters({ width = 1200, height = 1600, orientation = 1 } = {}) {
+  const raw = Buffer.alloc(width * height * 3);
+  for (let y = 0; y < height; y += 1) for (let x = 0; x < width; x += 1) raw.set(y < height / 2 ? (x < width / 2 ? [250, 20, 20] : [20, 250, 20]) : x < width / 2 ? [20, 20, 250] : [200, 190, 120], (y * width + x) * 3);
+  const p3 = (await sharp({ create: { width: 2, height: 2, channels: 3, background: "#fff" } }).withIccProfile("p3").jpeg().toBuffer());
+  const { icc } = await sharp(p3).metadata();
+  const plain = await sharp(raw, { raw: { width, height, channels: 3 } }).withMetadata({ orientation }).jpeg({ quality: 98, chromaSubsampling: "4:4:4" }).toBuffer();
+  // The profile goes in by hand, so the numbers are exactly these.
+  const head = Buffer.alloc(18);
+  head.writeUInt16BE(0xffe2, 0);
+  head.writeUInt16BE(icc.length + 16, 2);
+  head.write("ICC_PROFILE\0", 4, "latin1");
+  head[16] = head[17] = 1;
+  let rest = plain.subarray(2);
+  while (rest[0] === 0xff && rest[1] >= 0xe0 && rest[1] <= 0xef && rest[1] !== 0xe1) rest = rest.subarray(2 + rest.readUInt16BE(2));
+  if (rest[1] === 0xe1) { const n = 2 + rest.readUInt16BE(2); const exif = rest.subarray(0, n); rest = rest.subarray(n); while (rest[0] === 0xff && rest[1] === 0xe2) rest = rest.subarray(2 + rest.readUInt16BE(2)); rest = Buffer.concat([exif, rest]); }
+  return { data: Buffer.concat([plain.subarray(0, 2), head, icc, rest]), icc };
+}
+/** The colour at a spot (parts of the width and height), as the numbers in the file. */
+async function spot(data, x, y) {
+  const { data: px, info } = await sharp(data, { ignoreIcc: true }).raw().toBuffer({ resolveWithObject: true });
+  return [...px.subarray((Math.floor(y * info.height) * info.width + Math.floor(x * info.width)) * info.channels).subarray(0, 3)];
+}
+const near = (a, b, words) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 6), `${words || ""} ${a} isn't ${b}`);
+
+test("cropping makes a new photo at full size, with the same colours, and leaves the original alone", async (t) => {
+  const x = await house(t);
+  const { data, icc } = await quarters();
+  const taken = new Date(2025, 5, 1, 9, 30, 0).getTime();
+  const { id } = (await x.send(data, { name: "IMG_9.jpg", folder: "work", taken })).data;
+  const [s] = (await x.b.post("/api/library/crops", { shape: "9x16", ids: [id] })).data.items;
+  assert.deepEqual([s.id, s.shape, s.zoom, s.cut], [id, 0.75, 1, 25]);
+  assert.ok(s.x >= 0 && s.x <= 100 && s.y === 50);
+  const made = await x.b.post("/api/library/crop", { id, shape: "9x16", x: 0, y: 50, zoom: 1 });
+  assert.equal(made.status, 200, JSON.stringify(made.data));
+  assert.deepEqual([made.data.album, made.data.name, made.data.taken], ["Stories 9x16", "IMG_9 9x16.jpg", taken]);
+  assert.deepEqual(x.files(), ["Work/2025-06/IMG_9.jpg", "Work/Stories 9x16/IMG_9 9x16.jpg"]);
+  assert.deepEqual(fs.readFileSync(path.join(x.main, "Work/2025-06/IMG_9.jpg")), data);
+  const out = fs.readFileSync(path.join(x.main, "Work/Stories 9x16/IMG_9 9x16.jpg"));
+  const about = await sharp(out).metadata();
+  assert.deepEqual([about.width, about.height], [900, 1600]);
+  assert.deepEqual(about.icc, icc, "the same colour profile");
+  near(await spot(out, 0.3, 0.2), [250, 20, 20], "red");
+  near(await spot(out, 0.95, 0.2), [20, 250, 20], "the left part was kept, so green is only at its edge");
+  assert.equal(takenFrom(out), taken, "it still knows when it was taken");
+  // Moved and closer: the bottom right quarter only.
+  const close = (await x.b.post("/api/library/crop", { id, shape: "4x5", x: 100, y: 100, zoom: 2 })).data;
+  const closer = fs.readFileSync(path.join(x.main, "Work/Instagram 4x5", close.name));
+  assert.deepEqual([(await sharp(closer).metadata()).width, (await sharp(closer).metadata()).height], [600, 750]);
+  for (const at of [0.05, 0.95]) near(await spot(closer, at, at), [200, 190, 120], "gold");
+  // Crops aren't asked about when tidying up, picking for the frame, or as look-alikes.
+  await x.app.library.look();
+  await x.app.library.settled();
+  const shape = (await x.b.get("/api/library/shape?folder=work")).data;
+  assert.deepEqual([shape.alike, shape.looking, shape.unpicked], [0, 0, 1]);
+  assert.deepEqual((await x.b.get("/api/library/next?folder=work&what=any")).data.items.map((i) => i.id), [id]);
+  // Again in the same shape: the last try goes to Recently deleted, and a crop put back is still a crop.
+  const again = (await x.b.post("/api/library/crop", { id, shape: "4x5", x: 50, y: 50, zoom: 1 })).data;
+  assert.equal(again.name, "IMG_9 4x5.jpg");
+  const bin = (await x.b.get("/api/library/bin")).data.items;
+  assert.deepEqual(bin.map((i) => i.id), [close.id]);
+  await x.b.post("/api/library/restore", { ids: [close.id] });
+  assert.equal(x.store.get("select crop_of from library where id = ?", close.id).crop_of, id);
+});
+
+test("a photo taken sideways, and an iPhone's HEIC, crop the right way up", async (t) => {
+  const x = await house(t);
+  const { data } = await quarters({ width: 1600, height: 1200, orientation: 6 }); // shown turned: 1200 wide, 1600 high, its bottom left at the top left
+  const { id } = (await x.send(data, { name: "side.jpg" })).data;
+  const made = (await x.b.post("/api/library/crop", { id, shape: "1x1", x: 50, y: 0, zoom: 1 })).data;
+  const out = fs.readFileSync(path.join(x.main, "Personal/Square 1x1", made.name));
+  const about = await sharp(out).metadata();
+  assert.deepEqual([about.width, about.height, about.orientation || 1], [1200, 1200, 1]);
+  near(await spot(out, 0.1, 0.1), [20, 20, 250], "blue is at the top left");
+  near(await spot(out, 0.9, 0.1), [250, 20, 20], "red is at the top right");
+  const phone = (await x.send(heic, { name: "IMG_2.HEIC" })).data.id;
+  const cut = await x.b.post("/api/library/crop", { id: phone, shape: "4x5", x: 0, y: 0, zoom: 1 });
+  assert.equal(cut.status, 200, JSON.stringify(cut.data));
+  const from = fs.readFileSync(path.join(x.main, "Personal/Instagram 4x5/IMG_2 4x5.jpg"));
+  assert.deepEqual([(await sharp(from).metadata()).width, (await sharp(from).metadata()).height], [720, 900]);
+});
+
+test("an iPhone photo's own colours go with its crop", () => {
+  const { heicColours, withColours } = require("../src/previews");
+  const icc = Buffer.alloc(548, 7);
+  icc.writeUInt32BE(548, 0);
+  icc.write("acsp", 36, "latin1");
+  const file = Buffer.concat([Buffer.from("....ftypheic...."), Buffer.from("colrprof"), icc, crypto.randomBytes(900)]);
+  assert.deepEqual(heicColours(file), icc);
+  assert.equal(heicColours(heic.subarray(0, 40)), null);
+  assert.equal(heicColours(Buffer.concat([Buffer.from("colrprof"), crypto.randomBytes(60)])), null);
+  assert.equal(withColours(beach, null), beach);
+});
+
+test("cropping says no to what it can't or shouldn't do", async (t) => {
+  const x = await house(t);
+  const { id } = (await x.send(beach, { frame: true })).data;
+  const clip = (await x.send(crypto.randomBytes(900), { name: "v.mp4" })).data.id;
+  const broken = (await x.send(crypto.randomBytes(900), { name: "broken.jpg" })).data.id;
+  const ask = async (more) => (await x.b.post("/api/library/crop", { id, shape: "4x5", x: 50, y: 50, zoom: 1, ...more })).status;
+  for (const bad of [{ shape: "3x2" }, { shape: "toString" }, { x: -1 }, { y: 101 }, { y: "50" }, { zoom: 0.5 }, { zoom: 9 }, { x: null }, { id: clip }]) assert.equal(await ask(bad), 400, JSON.stringify(bad));
+  assert.equal(await ask({ id: broken }), 415);
+  assert.equal(await ask({ id: crypto.randomUUID() }), 404);
+  const frames = (await x.b.get("/api/photos")).data.photos[0].id;
+  assert.equal(await ask({ id: frames }), 400);
+  assert.equal((await x.browser().post("/api/library/crop", { id, shape: "4x5", x: 50, y: 50 })).status, 401);
+  const { items } = (await x.b.post("/api/library/crops", { shape: "4x5", ids: [id, clip, broken] })).data;
+  assert.deepEqual(items.map((i) => Boolean(i.why)), [false, true, true], "one that can't be done doesn't stop the rest");
+  assert.deepEqual(x.files().filter((f) => f.startsWith(".")), []);
+});
+
 test("a phone can ask what's already here, and send into an album", async (t) => {
   const x = await house(t);
   const data = await other(3);

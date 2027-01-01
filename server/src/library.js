@@ -28,6 +28,7 @@ const CLOSE_BITS = 24; // of 256, for photos from different days
 const SET = 12;
 const BIN_DAYS = 30;
 const BIN = ".deleted";
+const CROPS = { "4x5": { ratio: 4 / 5, album: "Instagram 4x5" }, "9x16": { ratio: 9 / 16, album: "Stories 9x16" }, "1x1": { ratio: 1, album: "Square 1x1" } };
 /** A fingerprint as numbers, which are quick to compare. */
 const numbers = (look) => look.match(/.{8}/g).map((x) => parseInt(x, 16));
 const bits = (n) => { n -= (n >>> 1) & 0x55555555; n = (n & 0x33333333) + ((n >>> 2) & 0x33333333); return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
@@ -240,7 +241,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     const stills = new Map(rows.filter((r) => r.kind === "photo" && /\.(heic|heif|jpe?g)$/i.test(r.path)).map((r) => [stem(r.path), r]));
     return rows.filter((r) => r.kind === "video" && /\.mov$/i.test(r.path) && r.bytes <= LIVE_BIGGEST && stills.has(stem(r.path))).map((video) => ({ video, still: stills.get(stem(video.path)) }));
   }
-  const toLook = () => store.get("select count(*) as n from library where kind = 'photo' and folder <> 'frame' and look is null").n;
+  const toLook = () => store.get("select count(*) as n from library where kind = 'photo' and folder <> 'frame' and crop_of is null and look is null").n;
   async function pass() {
     const here = root();
     const stop = () => closed || moving || root() !== here || !thereAt(here);
@@ -251,7 +252,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       if (stop()) return;
       if (data) store.run("update library set live = ? where id = ?", data.includes(LIVE_MARK) ? 1 : 0, video.id);
     }
-    for (const row of store.all("select * from library where kind = 'photo' and folder <> 'frame' and look is null order by taken desc")) {
+    for (const row of store.all("select * from library where kind = 'photo' and folder <> 'frame' and crop_of is null and look is null order by taken desc")) {
       if (stop()) return;
       // One that was only busy, or not there, is tried again next time. One that can't be read never will be.
       const look = await previews.look(row, full(row.path)).catch((e) => (e.status === 415 && exists(full(row.path)) ? "" : null));
@@ -266,7 +267,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
   }
   /** Sets of photos in a folder that look alike: taken within two minutes of each other, or looking much the same whenever they were taken. */
   function alikeSets(folder) {
-    const rows = store.all("select id, taken, look, kept_at from library where folder = ? and kind = 'photo' and look is not null and look <> '' order by taken, id", folder);
+    const rows = store.all("select id, taken, look, kept_at from library where folder = ? and kind = 'photo' and crop_of is null and look is not null and look <> '' order by taken, id", folder);
     for (const r of rows) r.n = numbers(r.look);
     const top = rows.map((_, i) => i);
     const find = (i) => { while (top[i] !== i) i = top[i] = top[top[i]]; return i; };
@@ -374,8 +375,8 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       const file = `${BIN}/${row.id}${path.extname(row.path).toLowerCase()}`;
       fs.mkdirSync(path.join(root(), BIN), { recursive: true });
       fs.renameSync(from, full(file));
-      store.run("insert or replace into library_bin (id, folder, path, name, kind, bytes, modified, taken, added_at, added_by, focus, file, binned_at, binned_by) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        row.id, row.folder, row.path, row.name, row.kind, row.bytes, row.modified, row.taken, row.added_at, row.added_by, row.focus, file, Date.now(), by);
+      store.run("insert or replace into library_bin (id, folder, path, name, kind, bytes, modified, taken, added_at, added_by, focus, file, binned_at, binned_by, crop_of, crop) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        row.id, row.folder, row.path, row.name, row.kind, row.bytes, row.modified, row.taken, row.added_at, row.added_by, row.focus, file, Date.now(), by, row.crop_of, row.crop);
     }
     for (const f of store.all("select * from library where folder = 'frame' and source = ?", row.id)) {
       fs.rmSync(full(f.path), { force: true });
@@ -393,7 +394,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     const to = freeName(dir, path.basename(b.path));
     fs.renameSync(full(b.file), to);
     remember({ id: b.id, folder: b.folder, path: relative(to), name: b.name, kind: b.kind, bytes: b.bytes, modified: b.modified, taken: b.taken, addedAt: b.added_at, addedBy: b.added_by });
-    store.run("update library set kept_at = ?, focus = ?, poster = ? where id = ?", Date.now(), b.focus, 0, b.id);
+    store.run("update library set kept_at = ?, focus = ?, poster = 0, crop_of = ?, crop = ? where id = ?", Date.now(), b.focus, b.crop_of, b.crop, b.id);
     store.run("delete from library_bin where id = ?", b.id);
   }
   /** Deletes what's in Recently deleted for good: all of it, or what has had its 30 days. */
@@ -447,6 +448,58 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     const part = (n) => { if (typeof n !== "number" || !(n >= 0 && n <= 100)) throw new Problem(400, "Pick a spot on the photo."); return Math.round(n); };
     store.run("update library set focus = ? where id = ?", input.fill === undefined ? null : JSON.stringify(input.fill ? { fill: true, x: part(input.x), y: part(input.y) } : { fill: false }), row.id);
     onFrame();
+  }
+  /* ---- Cropping for posts: always a new file, in an album for its shape. The photo it came from is never touched. ---- */
+  const shapeOf = (input) => CROPS[oneOf(input.shape, "Which shape", Object.keys(CROPS))];
+  const toCrop = (id) => {
+    const row = get(id);
+    if (row.folder === "frame") throw new Problem(400, "That one is the frame's own copy.");
+    if (row.kind !== "photo") throw new Problem(400, "Only photos can be cropped for now, not videos.");
+    return row;
+  };
+  /** A place to start from for each, and how much of it would be cut off. */
+  async function suggestCrops(input) {
+    needPlace();
+    const { ratio } = shapeOf(input);
+    if (!Array.isArray(input.ids) || !input.ids.length || input.ids.length > 20) throw new Problem(400, "Choose some photos first (up to 20 at a time).");
+    const items = [];
+    for (const id of new Set(input.ids)) {
+      try {
+        const row = toCrop(id);
+        const s = await previews.suggest(row, full(row.path), ratio);
+        const f = row.focus ? JSON.parse(row.focus) : null;
+        items.push({ id: row.id, shape: s.shape, x: f && f.fill ? f.x : s.x, y: f && f.fill ? f.y : s.y, zoom: 1, cut: Math.round((1 - Math.min(s.shape, ratio) / Math.max(s.shape, ratio)) * 100) });
+      } catch (error) {
+        if (!(error instanceof Problem)) throw error;
+        items.push({ id: String(id), why: error.message });
+      }
+    }
+    return { items };
+  }
+  async function cropOne(input, user) {
+    needStill();
+    const { ratio, album } = shapeOf(input);
+    const n = (v, lo, hi) => { if (typeof v !== "number" || !(v >= lo && v <= hi)) throw new Problem(400, "Pick which part of the photo to keep."); return v; };
+    const where = { x: n(input.x, 0, 100), y: n(input.y, 0, 100), zoom: n(input.zoom === undefined ? 1 : input.zoom, 1, 5) };
+    const row = toCrop(input.id);
+    if (!exists(full(row.path))) throw new Problem(404, "That photo isn't there any more.");
+    if ((await roomAt(root())).free < SPARE) throw new Problem(507, "The drive your photos are on is nearly full.", "full");
+    const data = await previews.crop(full(row.path), ratio, where, row.taken);
+    needStill();
+    // Cropping the same one again in the same shape takes the place of the last try, which goes to Recently deleted.
+    const before = store.get(`select * from library where crop_of = ? and crop = ? and folder = ? and not ${"exists (select 1 from library f where f.folder = 'frame' and f.source = library.id)"} order by added_at desc`, row.id, input.shape, row.folder);
+    const dir = before && exists(full(before.path)) ? path.dirname(full(before.path)) : dirFor(row.folder, album, row.taken);
+    fs.mkdirSync(dir, { recursive: true });
+    const part = path.join(root(), ".incoming", `${crypto.randomUUID()}.part`);
+    await fs.promises.writeFile(part, data);
+    fs.utimesSync(part, new Date(), new Date(row.taken));
+    if (before && user.role === "admin") deleteOne(before, user.name);
+    const to = freeName(dir, `${path.basename(row.name, path.extname(row.name))} ${input.shape}.jpg`);
+    fs.renameSync(part, to);
+    const id = remember({ id: crypto.randomUUID(), folder: row.folder, path: relative(to), name: path.basename(to), kind: "photo", bytes: data.length, modified: Math.round(fs.statSync(to).mtimeMs), taken: row.taken, addedBy: user.name });
+    // It's been chosen already, so it isn't asked about when tidying up or picking for the frame.
+    store.run("update library set crop_of = ?, crop = ?, kept_at = ?, passed_at = ? where id = ?", row.id, input.shape, Date.now(), Date.now(), id);
+    return show(store.get(`select ${FROM} where l.id = ?`, id));
   }
   const FROM = `l.id, l.kind, l.taken, l.name, l.path, l.bytes, l.poster, l.focus, l.added_by as addedBy, exists (select 1 from library f where f.folder = 'frame' and f.source = l.id) as onFrame from library l`;
   const ON = "exists (select 1 from library f where f.folder = 'frame' and f.source = l.id)";
@@ -658,7 +711,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
   timers.forEach((t) => t.unref());
 
   return {
-    CHUNK, look: lookOnce, readChoices, copyNow, startSending, takePiece, finishSending, setFrame, many, setFocus,
+    CHUNK, look: lookOnce, readChoices, copyNow, startSending, takePiece, finishSending, setFrame, many, setFocus, suggestCrops, cropOne,
     frame: () => store.all(`select f.id, f.source, f.name, f.taken, f.added_at as addedAt, f.added_by as addedBy, coalesce(o.focus, f.focus) as focus
       from library f left join library o on o.id = f.source where f.folder = 'frame' and f.kind = 'photo' order by f.added_at desc, f.id`).map((f) => ({ ...f, focus: f.focus ? JSON.parse(f.focus) : null })),
     /** A photo straight to the frame, before a place has been chosen. */
