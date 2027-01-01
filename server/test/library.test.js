@@ -362,6 +362,8 @@ test("tidying up goes 20 at a time and remembers what's been done", async (t) =>
   assert.deepEqual((await next("frame")).map((i) => i.id), ids.slice(2).reverse(), "not the one passed by, the one on it, or screenshots");
   assert.equal((await x.b.get("/api/library/next?folder=personal&what=nope")).status, 400);
   assert.deepEqual((await x.b.get("/api/library?folder=personal&month=2025-06")).data.items.length, 5);
+  assert.deepEqual((await x.b.get("/api/library?folder=personal&month=2025-07")).data.items.map((i) => i.name), ["IMG_9.png"], "a month shows only that month");
+  assert.deepEqual((await x.b.get("/api/library?folder=personal&month=2025-08")).data.items, []);
   assert.deepEqual((await x.b.get("/api/library?folder=personal&only=frame")).data.items.map((i) => i.id), ids.slice(1, 2));
 });
 

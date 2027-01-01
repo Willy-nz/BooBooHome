@@ -730,7 +730,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       await takeOff(f);
       onFrame();
     },
-    /** only: "photo", "video", "frame", "screens"; album: a folder's name; month: "2026-12", to start from there. */
+    /** only: "photo", "video", "frame", "screens"; album: a folder's name; month: "2026-12", for only that month. */
     list(folder, before, { only = null, album = null, month: from = null } = {}) {
       oneOf(folder, "Which photos", ["work", "personal"]);
       const where = { photo: "l.kind = 'photo'", video: "l.kind = 'video'", frame: ON, screens: isScreen };
@@ -739,9 +739,10 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       if (from && !MONTH.test(from)) throw new Problem(400, "Pick a month.");
       if (from && !before) before = `${new Date(+from.slice(0, 4), +from.slice(5, 7), 1).getTime()}_00000000-0000-0000-0000-000000000000`;
       const [taken, id] = /^\d+_[0-9a-f-]{36}$/.test(before || "") ? before.split("_") : [String(Number.MAX_SAFE_INTEGER), "~"];
+      const since = from ? new Date(+from.slice(0, 4), +from.slice(5, 7) - 1, 1).getTime() : 0;
       const rows = store.all(
-        `select ${FROM} where l.folder = ? and (l.taken < ? or (l.taken = ? and l.id < ?)) and (? = '' or substr(l.path, 1, ?) = ? collate nocase) ${only ? `and ${where[only]}` : ""} order by l.taken desc, l.id desc limit ?`,
-        folder, Number(taken), Number(taken), id, inside, inside.length, inside, PAGE + 1,
+        `select ${FROM} where l.folder = ? and (l.taken < ? or (l.taken = ? and l.id < ?)) and (? = 0 or l.taken >= ?) and (? = '' or substr(l.path, 1, ?) = ? collate nocase) ${only ? `and ${where[only]}` : ""} order by l.taken desc, l.id desc limit ?`,
+        folder, Number(taken), Number(taken), id, since, since, inside, inside.length, inside, PAGE + 1,
       );
       const items = rows.slice(0, PAGE).map(show);
       return { items, more: rows.length > PAGE ? `${items[PAGE - 1].taken}_${items[PAGE - 1].id}` : null };

@@ -2425,7 +2425,7 @@
       L.send ? sendCard() : null, tabs,
       h("div", { class: "chips slide" }, button("chip tint", "♥ Pick for the frame", function () { swipeFrame(folder || "personal"); }), admin && folder ? button("chip tint", "Tidy up", tidySheet) : null, folder ? button("chip tint", "Find", function () { if (finding) { L.find = false; show({ month: "", only: "" })(); } else { L.find = true; draw(); } }, { "aria-expanded": String(Boolean(finding)) }) : null),
       shape && (shape.albums.length || L.album) ? h("div", { class: "chips slide" }, button("chip", "All", show({ album: "" }), { "aria-pressed": String(!L.album) }), shape.albums.map(function (a) { return button("chip", a.name + " " + a.n, show({ album: a.name, month: "" }), { "aria-pressed": String(L.album === a.name) }); })) : null,
-      shape && finding ? h("div", { class: "pair" }, chooser("Go to a month", [["", "Newest first"]].concat(shape.months.map(function (m) { return [m.month, monthName(m.month) + " (" + m.n + ")"]; })), L.month, function (v) { show({ month: v })(); }),
+      shape && finding ? h("div", { class: "pair" }, chooser("Month", [["", "All months"]].concat(shape.months.map(function (m) { return [m.month, monthName(m.month) + " (" + m.n + ")"]; })), L.month, function (v) { show({ month: v })(); }),
         chooser("Show", [["", "Everything"], ["photo", "Photos"], ["video", "Videos"], ["frame", "On the frame"], ["screens", "Screenshots"]], L.only, function (v) { show({ only: v })(); })) : null,
       L.grid.el);
     if (L.pick) page.appendChild(pickBar());
@@ -2469,7 +2469,7 @@
           await loadPhotos();
           r = { items: S.photos.map(function (p) { return { id: p.id, kind: "photo", taken: p.taken, name: p.name, addedBy: p.addedBy, focus: p.focus, onFrame: true, copy: true }; }), more: null };
         } else {
-          const q = "folder=" + g.tab + (L.only ? "&only=" + L.only : "") + (L.album ? "&album=" + encodeURIComponent(L.album) : "") + (g.more ? "&before=" + g.more : L.month ? "&month=" + L.month : "");
+          const q = "folder=" + g.tab + (L.only ? "&only=" + L.only : "") + (L.album ? "&album=" + encodeURIComponent(L.album) : "") + (g.more ? "&before=" + g.more : "") + (L.month ? "&month=" + L.month : "");
           r = await api("GET", "/api/library?" + q);
           S.state.library = r.about;
         }
