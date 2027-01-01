@@ -2703,7 +2703,7 @@
   }
   function deleteSheet(list, after) {
     const hearts = list.filter(function (x) { return x.onFrame; }).length;
-    sheet("Delete " + plural(list.length, "photo") + "?", h("p", {}, "This deletes " + (list.length === 1 ? "it" : "them") + " from the server for good" + (hearts ? ", and takes " + hearts + " off the frame" : "") + "."),
+    sheet("Delete " + plural(list.length, "photo") + "?", h("p", {}, "This deletes " + (list.length === 1 ? "it" : "them") + " from the server" + (hearts ? ", and takes " + hearts + " off the frame" : "") + ". You can put " + (list.length === 1 ? "it" : "them") + " back for 30 days, from Recently deleted under Tidy up."),
       h("p", { class: "small q" }, "Anything still on your phone stays there." + (S.state.library.hasCopy ? " The second copy keeps what it already has." : "")),
       button("btn wide", "Delete " + list.length, doing(async function () {
         const did = await many("delete", list);
@@ -2965,62 +2965,101 @@
     sheet("Tidy up", total ? h("div", { class: "col" }, bar((total - togo) / total * 100, "Sorted"), h("p", {}, togo ? plural(total - togo, "photo") + " sorted, " + togo.toLocaleString() + " to go. Do as few as you like." : "All sorted. Nice.")) : h("p", {}, "Nothing here yet."),
       togo ? button("btn wide", "Do 20", begin("any", "Newest")) : null,
       shape.screens ? button("btn2 wide", "Screenshots first (" + shape.screens + ")", begin("screens", "Screenshots")) : null,
-      shape.alike ? button("btn2 wide", "Look-alikes (" + plural(shape.alike, "set") + ")", function () { closeSheet(); alike(folder); }) : null,
-      shape.live && shape.live.n ? button("btn2 wide", "Live Photos: free up " + fileSize(shape.live.bytes), function () { liveSheet(folder, shape.live); }) : null,
+      shape.alike ? button("btn2 wide", "Look-alikes (" + plural(shape.alike, "set") + ")", function () { alike(folder); }) : null,
+      shape.live && shape.live.n ? button("btn2 wide", "Live Photos' short videos (" + fileSize(shape.live.bytes) + ")", function () { liveSheet(folder, shape.live); }) : null,
       shape.looking ? h("p", { class: "small q" }, "Your server is still looking through " + plural(shape.looking, "photo") + " for look-alikes. It does this itself; no photo leaves it.") : null,
+      button("btn2 wide", "Recently deleted", doing(binSheet)),
       left.length ? h("h2", { class: "t" }, "Or pick a month") : null,
       left.length ? h("section", { class: "card" }, left.slice(0, 60).map(function (m) { return button("link", [h("span", { class: "grow" }, monthName(m.month)), h("span", { class: "q small" }, m.left + " to go")], begin(m.month, monthName(m.month))); })) : null,
       h("p", { class: "small q" }, "This tidies the copies on your server. It can't delete from the phone itself."));
   }
   /** The moving parts of Live Photos, which take most of the room. The photos themselves stay. */
   function liveSheet(folder, live) {
-    sheet("Live Photos", h("p", {}, plural(live.n, "Live Photo has", "Live Photos have") + " a short video saved beside the photo. Deleting those videos frees up " + fileSize(live.bytes) + ". The photos stay just as they are."),
-      h("p", { class: "small q" }, "The videos are deleted for good, from your server only."),
+    sheet("Live Photos", h("p", {}, plural(live.n, "Live Photo has", "Live Photos have") + " a short video saved beside the photo, " + fileSize(live.bytes) + " in all. This deletes the videos. The photos stay just as they are."),
+      h("p", { class: "small q" }, "They wait in Recently deleted for 30 days. Empty that to get the room back sooner."),
       button("btn wide", "Delete " + plural(live.n, "short video"), doing(async function () {
         const r = await api("POST", "/api/library/live", { folder: folder });
         freshPhotos();
         closeSheet();
-        toast(r.done ? plural(r.done, "short video") + " deleted. " + fileSize(r.bytes) + " freed." : "Nothing to delete.");
+        toast((r.done ? plural(r.done, "short video") + " deleted." : "Nothing to delete.") + (r.missed ? " " + r.missed + " were busy. Try again in a minute." : ""));
         load();
       })),
       button("btn2 wide", "Not now", closeSheet));
   }
-  /** Photos that look alike, a set at a time: the biggest is kept unless you say otherwise. */
-  async function alike(folder) {
+  /** Photos that look alike, a set at a time. Only the very same picture saved twice starts crossed out; the rest is for a person to choose. */
+  async function alike(folder, from) {
+    let skipped = from || 0;
     let found;
-    try { found = await api("GET", "/api/library/alike?folder=" + folder); } catch (e) { note(e); return void toast(e.message); }
+    sheet("Look-alikes", h("p", { class: "q" }, "Comparing them…"));
+    try { found = await api("GET", "/api/library/alike?folder=" + folder + "&skip=" + skipped); } catch (e) { note(e); closeSheet(); return void toast(e.message); }
     const sets = found.sets;
-    let at = 0, gone = 0, freed = 0;
+    let at = 0, gone = 0;
     const done = function () {
-      freshPhotos();
-      sheet("Look-alikes", h("p", {}, gone ? "Nice. " + plural(gone, "photo") + " deleted, " + fileSize(freed) + " freed." : sets.length ? "All looked at." : "No look-alikes just now."),
-        found.more && sets.length ? button("btn wide", "Do more", function () { closeSheet(); alike(folder); }) : null,
-        button(found.more && sets.length ? "btn2 wide" : "btn wide", "That's enough", function () { closeSheet(); load(); }));
+      const more = found.more && sets.length;
+      sheet("Look-alikes", h("p", {}, gone ? "Nice. " + plural(gone, "photo") + " deleted. They're in Recently deleted for 30 days." : sets.length ? "All looked at." : "No look-alikes just now."),
+        more ? button("btn wide", "Do more", function () { alike(folder, skipped); }) : null,
+        button(more ? "btn2 wide" : "btn wide", "That's enough", function () { closeSheet(); load(); }));
     };
     const one = function () {
       if (at >= sets.length) return done();
       const set = sets[at];
-      const best = set.reduce(function (a, b) { return b.bytes > a.bytes ? b : a; });
-      let drop = set.filter(function (x) { return x !== best; });
+      const items = set.items;
+      let drop = items.filter(function (x) { return set.same.indexOf(x.id) >= 0; });
+      const cells = {};
       const go = button("btn wide", "", doing(async function () {
         const did = drop.length ? await many("delete", drop) : [];
-        const keep = set.filter(function (x) { return did.indexOf(x) < 0; });
+        const keep = items.filter(function (x) { return did.indexOf(x) < 0 && drop.indexOf(x) < 0; });
         if (keep.length) await many("keep", keep);
         gone += did.length;
-        did.forEach(function (x) { freed += x.bytes; });
+        freshPhotos();
+        if (did.length < drop.length) { set.items = items.filter(function (x) { return did.indexOf(x) < 0; }); if (set.items.length > 1) return one(); }
         at += 1;
         one();
       }));
-      const label = function () { go.textContent = drop.length ? "Delete " + drop.length + ", keep " + (set.length - drop.length) : "Keep them all"; };
-      label();
-      sheet("Look-alikes", h("p", {}, "Set " + (at + 1) + " of " + sets.length + ". The ones with a ✕ get deleted for good. Tap to change."),
-        h("div", { class: "alike" }, h("div", { class: "photos" }, set.map(function (x) {
-          const c = button(x === best ? "" : "going", cellPicture(x), function () { const i = drop.indexOf(x); if (i >= 0) drop.splice(i, 1); else drop.push(x); c.className = i >= 0 ? "" : "going"; c.setAttribute("aria-pressed", String(i < 0)); label(); }, { "aria-label": x.name, "aria-pressed": String(x !== best) });
-          return c;
-        }))),
-        go, button("btn2 wide", "Skip this set", function () { at += 1; one(); }));
+      const mark = function () {
+        items.forEach(function (x) { const out = drop.indexOf(x) >= 0; cells[x.id].className = out ? "going" : ""; cells[x.id].setAttribute("aria-pressed", String(out)); });
+        go.textContent = drop.length === items.length ? "Delete all " + drop.length : drop.length ? "Delete " + drop.length + ", keep " + (items.length - drop.length) : "Keep them all";
+        rest.hidden = drop.length === items.length - 1 && !drop.some(function (x) { return x.id === set.best; });
+      };
+      const rest = button("btn2 wide", "Keep only the ★", function () { drop = items.filter(function (x) { return x.id !== set.best; }); mark(); });
+      items.forEach(function (x) {
+        cells[x.id] = button("", [cellPicture(x), x.id === set.best ? h("b", { class: "best", "aria-hidden": "true" }, "★") : null, x.onFrame ? h("span", { class: "onit small" }, "On the frame") : null],
+          function () { const i = drop.indexOf(x); if (i >= 0) drop.splice(i, 1); else drop.push(x); mark(); }, { "aria-label": "Delete " + x.name + (x.id === set.best ? ", the best one" : "") });
+      });
+      sheet("Look-alikes", h("p", { class: "small q" }, "Set " + (at + 1) + " of " + sets.length),
+        h("p", {}, drop.length ? "The ones with a ✕ are the same picture saved again. Tap to change." : "These look alike. Tap any you don't want."),
+        h("div", { class: "alike" }, h("div", { class: "photos" }, items.map(function (x) { return cells[x.id]; }))),
+        go, rest, button("btn2 wide", "Skip this set", function () { at += 1; skipped += 1; one(); }));
+      mark();
     };
     one();
+  }
+  /** What's been deleted in the last 30 days, to put back or to be rid of. */
+  async function binSheet() {
+    let bin;
+    try { bin = await api("GET", "/api/library/bin"); } catch (e) { note(e); return void toast(e.message); }
+    const picked = {};
+    const back = button("btn wide", "", doing(async function () {
+      const ids = Object.keys(picked);
+      const r = await api("POST", "/api/library/restore", { ids: ids });
+      freshPhotos();
+      await load();
+      await binSheet();
+      toast(r.done.length === ids.length ? plural(ids.length, "put back", "put back") + "." : (ids.length - r.done.length) + " couldn't be put back. " + r.why);
+    }));
+    const mark = function () { const n = Object.keys(picked).length; back.disabled = !n; back.textContent = n ? "Put back " + n : "Tap the ones to put back"; };
+    mark();
+    sheet("Recently deleted", bin.n ? h("p", {}, plural(bin.n, "photo or video", "photos and videos") + ", " + fileSize(bin.bytes) + ". Each one goes for good after " + bin.days + " days.") : h("p", {}, "Nothing here."),
+      bin.n ? [back, h("div", { class: "photos binned" }, bin.items.map(function (x) {
+        const c = button("", x.kind === "video" ? h("span", { class: "vid small" }, h("span", { class: "one" }, x.name)) : cellPicture(x), function () { if (picked[x.id]) delete picked[x.id]; else picked[x.id] = true; c.className = picked[x.id] ? "picked" : ""; c.setAttribute("aria-pressed", String(Boolean(picked[x.id]))); mark(); }, { "aria-label": x.name, "aria-pressed": "false" });
+        return c;
+      })), bin.n > bin.items.length ? h("p", { class: "small q" }, "The newest " + bin.items.length + " are shown.") : null,
+      button("btn2 wide", "Delete all for good", confirming("Tap again: frees " + fileSize(bin.bytes) + ", can't be undone", async function () {
+        const r = await api("POST", "/api/library/empty", {});
+        closeSheet();
+        toast(fileSize(r.bytes) + " freed.");
+        load();
+      }))] : null);
   }
   function swipeFrame(folder) { swipe({ folder: folder, what: "frame", name: "For the frame", tidy: false }); }
   async function swipe(job) {
@@ -3118,7 +3157,7 @@
           put(ask, [h("p", {}, plural(did.length, "deleted", "deleted") + "."), again, out]);
         }));
         const label = function () { go.textContent = drop.length ? "Delete " + drop.length : "Keep them all"; };
-        const ask = h("div", { class: "col" }, h("p", {}, "Last look. These get deleted for good. Tap one to keep it."), h("div", { class: "photos" }, no.map(function (x) {
+        const ask = h("div", { class: "col" }, h("p", {}, "Last look. These get deleted. Tap one to keep it. They wait in Recently deleted for 30 days."), h("div", { class: "photos" }, no.map(function (x) {
           const c = button("going", cellPicture(x), function () { const at = drop.indexOf(x); if (at >= 0) drop.splice(at, 1); else drop.push(x); c.className = at >= 0 ? "" : "going"; label(); }, { "aria-label": x.name });
           return c;
         })), go, button("btn2 wide", "Not now", function () { closeLayer(); load(); }));

@@ -8,6 +8,18 @@ const { cleanJpeg } = require("./photos");
 /* Smaller pictures for screens, made once and kept. iPhone's HEIC photos go through heic-worker.js first. */
 const SIZES = { s: [480, 74], l: [1920, 84], b: [48, 60] }; // b: a soft backdrop, for behind a photo that doesn't fill the screen
 const BIGGEST = 250 * 1024 * 1024;
+const TINY = 240;
+/** Whether two are the same picture, saved twice. No small part of one may differ: another name on the same order card is another picture. */
+function samePicture(a, b) {
+  if (Math.abs(a.shape / b.shape - 1) > 0.02) return false;
+  const part = 8;
+  for (let y = 0; y < TINY; y += part) for (let x = 0; x < TINY; x += part) {
+    let off = 0;
+    for (let j = y; j < y + part; j += 1) for (let i = (j * TINY + x) * 3, end = i + part * 3; i < end; i += 1) off += Math.abs(a.px[i] - b.px[i]);
+    if (off / (part * part * 3) > 9) return false;
+  }
+  return true;
+}
 let sharp = null;
 function tool() {
   if (!sharp) {
@@ -102,17 +114,25 @@ function makePreviews(dir) {
         throw new Problem(error.code === "ENOENT" ? 404 : 415, "BooBooHome can't show that one here, but it's safe in its folder.");
       }
     },
-    /** A small fingerprint of how a photo looks: 16 letters, nearly the same for photos that look nearly the same. */
+    /** A fingerprint of how a photo looks: 16 letters for its rough shape, then 64 for a closer one. Nearly the same for photos that look nearly the same. */
     async look(row, file) {
       const small = await this.get(row, file, "s");
-      const grey = await tool()(small, { failOn: "none" }).greyscale().resize(9, 8, { fit: "fill" }).raw().toBuffer();
       let out = "";
-      for (let y = 0; y < 8; y += 1) {
-        let byte = 0;
-        for (let x = 0; x < 8; x += 1) byte = (byte << 1) | (grey[y * 9 + x] > grey[y * 9 + x + 1] ? 1 : 0);
-        out += byte.toString(16).padStart(2, "0");
+      for (const side of [8, 16]) {
+        const grey = await tool()(small, { failOn: "none" }).greyscale().resize(side + 1, side, { fit: "fill" }).raw().toBuffer();
+        for (let y = 0; y < side; y += 1) for (let x = 0; x < side; x += 8) {
+          let byte = 0;
+          for (let i = x; i < x + 8; i += 1) byte = (byte << 1) | (grey[y * (side + 1) + i] > grey[y * (side + 1) + i + 1] ? 1 : 0);
+          out += byte.toString(16).padStart(2, "0");
+        }
       }
       return out;
+    },
+    /** The photo small and in full colour, cut up to compare bit by bit with another (samePicture). */
+    async tiny(row, file) {
+      const small = await this.get(row, file, "s");
+      const { width, height } = await tool()(small, { failOn: "none" }).metadata();
+      return { shape: width / height, px: await tool()(small, { failOn: "none" }).toColourspace("srgb").removeAlpha().resize(TINY, TINY, { fit: "fill" }).raw().toBuffer() };
     },
     /** A video's picture, made by a phone from the video itself. */
     async setPoster(id, data) {
@@ -127,4 +147,4 @@ function makePreviews(dir) {
     close: () => worker && worker.terminate(),
   };
 }
-module.exports = { makePreviews };
+module.exports = { makePreviews, samePicture };

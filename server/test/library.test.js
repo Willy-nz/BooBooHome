@@ -379,8 +379,9 @@ test("the server finds photos that look alike by itself, and stops asking once t
   const shape = (await x.b.get("/api/library/shape?folder=personal")).data;
   assert.deepEqual([shape.alike, shape.looking], [1, 0]);
   const found = (await x.b.get("/api/library/alike?folder=personal")).data;
-  assert.deepEqual(found.sets.map((set) => set.map((i) => i.id)), [[first, second, again]], "the different one isn't in it");
-  assert.ok(found.sets[0][0].bytes > 0);
+  assert.deepEqual(found.sets.map((set) => set.items.map((i) => i.id)), [[first, second, again]], "the different one isn't in it");
+  assert.equal(found.sets[0].best, first);
+  assert.deepEqual(found.sets[0].same, [again], "the one where something moved is for a person to choose");
   assert.equal((await x.b.get("/api/library/alike?folder=work")).data.sets.length, 0);
   await x.b.post("/api/library/many", { do: "delete", ids: [second] });
   await x.b.post("/api/library/many", { do: "keep", ids: [first, again] });
@@ -403,10 +404,85 @@ test("a Live Photo's moving part can be deleted, and only that", async (t) => {
   const member = x.browser();
   await x.join(member, x.app.auth.makeInvite({ kind: "invite", role: "member", name: "Sam", hours: 1 }), "sam");
   assert.equal((await member.post("/api/library/live", { folder: "personal" })).status, 403);
-  assert.deepEqual((await x.b.post("/api/library/live", { folder: "personal" })).data, { done: 1, bytes: moving.length });
+  assert.deepEqual((await x.b.post("/api/library/live", { folder: "personal" })).data, { done: 1, bytes: moving.length, missed: 0 });
   assert.deepEqual(x.files().filter((f) => f.startsWith("Personal/")), ["Personal/2025-06/IMG_5.HEIC", "Personal/2025-06/IMG_6.MOV", "Personal/2025-06/IMG_7.MOV", "Personal/2025-06/IMG_7.jpg"]);
-  assert.deepEqual((await x.b.post("/api/library/live", { folder: "personal" })).data, { done: 0, bytes: 0 });
+  assert.deepEqual((await x.b.post("/api/library/live", { folder: "personal" })).data, { done: 0, bytes: 0, missed: 0 });
   assert.equal((await x.b.get("/api/library/shape?folder=personal")).data.live.n, 0);
+});
+
+test("order cards that differ by one name are never crossed out for deleting, and nor is one on the frame", async (t) => {
+  const x = await house(t);
+  const card = (name, quality) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1600"><rect width="1200" height="1600" fill="#f6f1e6"/><rect x="80" y="80" width="1040" height="180" fill="#24385c"/><g fill="#222"><rect x="100" y="420" width="700" height="24"/><rect x="100" y="520" width="860" height="24"/><rect x="100" y="620" width="560" height="24"/></g>${[...name].map((c, i) => `<rect x="${100 + i * 46}" y="${800 + (c.charCodeAt(0) % 7) * 6}" width="${14 + (c.charCodeAt(0) % 5) * 5}" height="${30 + (c.charCodeAt(0) % 4) * 12}" fill="#111"/>`).join("")}</svg>`)).jpeg({ quality }).toBuffer();
+  const at = (n) => Date.UTC(2025, 5, n, 10);
+  const biscuit = (await x.send(await card("BISCUIT", 92), { name: "a.jpg", taken: at(1) })).data.id;
+  const waffles = (await x.send(await card("WAFFLES", 92), { name: "b.jpg", taken: at(2) })).data.id;
+  const copy = (await x.send(await card("BISCUIT", 70), { name: "c.jpg", taken: at(3) })).data.id;
+  await x.app.library.look();
+  await x.app.library.settled();
+  const only = async () => (await x.b.get("/api/library/alike?folder=personal")).data.sets;
+  const [set] = await only();
+  assert.ok(set, "they do look alike");
+  assert.equal(set.best, biscuit);
+  assert.ok(!set.same.includes(waffles), "another customer's card is never taken for the same one");
+  assert.ok(set.same.includes(copy));
+  // Skipping one goes on to the next, and there isn't one.
+  assert.deepEqual((await x.b.get("/api/library/alike?folder=personal&skip=1")).data.sets, []);
+  // On the frame: it's the one to keep, whichever is bigger.
+  await x.b.post(`/api/library/${copy}/frame`, { on: true });
+  const [now] = await only();
+  assert.equal(now.best, copy);
+  assert.deepEqual(now.same, [biscuit]);
+  await x.b.post("/api/library/many", { do: "keep", ids: [biscuit] });
+  assert.deepEqual((await only())[0].same, [], "nor one someone has said to keep");
+});
+
+test("deleted photos can be put back for 30 days, or be got rid of sooner", async (t) => {
+  const x = await house(t);
+  const { id } = (await x.send(beach, { name: "IMG_1.jpg", frame: true })).data;
+  const other_ = (await x.send(await other(8), { name: "IMG_2.jpg" })).data.id;
+  const before = x.files().filter((f) => f.startsWith("Personal/"));
+  const gone = async (ids) => assert.deepEqual((await x.b.post("/api/library/many", { do: "delete", ids })).data.done, ids);
+  const bin = async () => (await x.b.get("/api/library/bin")).data;
+  await gone([id, other_]);
+  assert.deepEqual(x.files().filter((f) => !f.startsWith(".")), []);
+  assert.equal((await bin()).n, 2);
+  // Out of sight everywhere else, and only an admin can see or touch it.
+  const member = x.browser();
+  await x.join(member, x.app.auth.makeInvite({ kind: "invite", role: "member", name: "Sam", hours: 1 }), "sam");
+  for (const [how, where] of [["get", "/api/library/bin"], ["post", "/api/library/restore"], ["post", "/api/library/empty"]]) assert.equal((await member[how](where, { ids: [id] })).status, 403, where);
+  assert.equal((await x.b.get(`/library/${id}/s.jpg`)).status, 200);
+  assert.equal((await member.get(`/library/${id}/s.jpg`)).status, 404);
+  assert.equal((await x.b.get(`/library/${id}/original`)).status, 404);
+  // The look around the folders doesn't bring it back or lose it.
+  await x.app.library.look();
+  await x.app.library.settled();
+  assert.equal((await x.b.get("/api/library?folder=personal")).data.items.length, 0);
+  assert.deepEqual((await x.b.post("/api/library/restore", { ids: [id, other_] })).data, { done: [id, other_], why: null });
+  assert.deepEqual(x.files().filter((f) => f.startsWith("Personal/")), before);
+  assert.deepEqual(fs.readFileSync(path.join(x.main, "Personal/2024-03/IMG_1.jpg")), beach);
+  const back = (await x.b.get("/api/library?folder=personal")).data.items.find((i) => i.id === id);
+  assert.deepEqual([back.name, back.onFrame], ["IMG_1.jpg", false]);
+  // Something else has its name now: it goes in beside it.
+  await gone([id]);
+  fs.writeFileSync(path.join(x.main, "Personal/2024-03/IMG_1.jpg"), await other(9));
+  await x.b.post("/api/library/restore", { ids: [id] });
+  assert.deepEqual(fs.readFileSync(path.join(x.main, "Personal/2024-03/IMG_1 (2).jpg")), beach);
+  // It moves with everything else to a new drive, and isn't in the second copy.
+  await gone([id]);
+  await x.pick({ main: x.drive("new"), copy: x.drive("second") });
+  await x.app.library.copyNow();
+  await x.app.library.settled();
+  assert.ok(x.files(path.join(x.top, "new")).includes(`.deleted/${id}.jpg`));
+  assert.ok(!x.files(path.join(x.top, "second")).some((f) => f.startsWith(".deleted")));
+  // After 30 days it's gone for good; one from yesterday isn't.
+  await gone([other_]);
+  x.store.run("update library_bin set binned_at = ? where id = ?", Date.now() - 31 * 86400000, id);
+  await x.app.library.look();
+  await x.app.library.settled();
+  assert.deepEqual((await bin()).items.map((i) => i.id), [other_]);
+  assert.equal((await x.b.post("/api/library/restore", { ids: [id] })).data.done.length, 0);
+  assert.equal((await x.b.post("/api/library/empty", {})).data.done, 1);
+  assert.deepEqual(x.files(path.join(x.top, "new")).filter((f) => f.startsWith(".deleted")), []);
 });
 
 test("a phone can ask what's already here, and send into an album", async (t) => {

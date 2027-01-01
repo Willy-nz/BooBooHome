@@ -3,12 +3,12 @@ const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
 const { Problem, oneOf, text, today } = require("./util");
-const { makePreviews } = require("./previews");
+const { makePreviews, samePicture } = require("./previews");
 
 /*
  * The family's photos, as ordinary files in ordinary folders: Work, Personal and Frame (docs/PHOTOS.md).
  * The folders are what's true. The database only remembers what's in them, and looks again every few minutes, so photos put
- * there with Windows show up too. Nothing here ever writes over a photo or deletes one from Work or Personal.
+ * there with Windows show up too. Nothing here ever writes over a photo. One that someone deletes waits in .deleted for 30 days.
  */
 const FOLDERS = { work: "Work", personal: "Personal", frame: "Frame" };
 const PHOTOS = new Set([".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".avif", ".gif", ".tif", ".tiff", ".dng"]);
@@ -23,16 +23,18 @@ const LOOK_EVERY = 5 * 60000;
 const LIVE_MARK = "com.apple.quicktime.content.identifier"; // an iPhone writes this in the moving part of a Live Photo
 const LIVE_BIGGEST = 40 * 1024 * 1024;
 const ALIKE_WITHIN = 2 * 60000;
-const ALIKE_BITS = 10;
-const BITS = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
-/** How many of the 64 parts of two fingerprints differ. */
-function apart(a, b) {
-  let n = 0;
-  for (let i = 0; i < 16; i += 1) n += BITS[parseInt(a[i], 16) ^ parseInt(b[i], 16)];
-  return n;
-}
+const ALIKE_BITS = 10; // of 64
+const CLOSE_BITS = 24; // of 256, for photos from different days
+const SET = 12;
+const BIN_DAYS = 30;
+const BIN = ".deleted";
+/** A fingerprint as numbers, which are quick to compare. */
+const numbers = (look) => look.match(/.{8}/g).map((x) => parseInt(x, 16));
+const bits = (n) => { n -= (n >>> 1) & 0x55555555; n = (n & 0x33333333) + ((n >>> 2) & 0x33333333); return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24; };
+/** How many parts of two fingerprints differ: the rough one is numbers 0 and 1, the closer one the rest. */
+const apart = (a, b, from, to) => { let n = 0; for (let i = from; i < to; i += 1) n += bits(a[i] ^ b[i]); return n; };
 /** A fingerprint of a picture that's nearly all one colour says nothing. */
-const plain = (look) => { const n = apart(look, "0000000000000000"); return n < 6 || n > 58; };
+const plain = (look) => { const n = bits(look[0]) + bits(look[1]); return n < 6 || n > 58; };
 
 const kindOf = (name) => (PHOTOS.has(path.extname(name).toLowerCase()) ? "photo" : VIDEOS.has(path.extname(name).toLowerCase()) ? "video" : null);
 const samePlace = (a, b) => Boolean(a && b) && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
@@ -144,7 +146,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
   const full = (at) => path.join(root(), ...at.split("/"));
   const thereAt = (dir) => exists(path.join(dir, MARK));
   function setUp(dir) {
-    for (const name of [...Object.values(FOLDERS), ".incoming"]) fs.mkdirSync(path.join(dir, name), { recursive: true });
+    for (const name of [...Object.values(FOLDERS), ".incoming", BIN]) fs.mkdirSync(path.join(dir, name), { recursive: true });
   }
   function needPlace() {
     if (!place()) throw new Problem(409, "First, choose where photos go: on the server, open BooBooHome's window, then Photos.", "no_place");
@@ -225,6 +227,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     }
     if (place()) for (const f of store.all("select * from library where folder = 'frame' and source is null")) await keepInPersonal(f).catch((e) => console.error("Couldn't copy a frame photo to Personal:", e.message));
     if (frameChanged) onFrame();
+    if (place() && !moving) await emptyBin(Date.now() - BIN_DAYS * 86400000);
   }
   const lookOnce = () => (looking = looking || look().catch((e) => console.error("Looking through the photos failed:", e.message)).finally(() => { looking = null; passOnce(); }));
 
@@ -250,32 +253,56 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     }
     for (const row of store.all("select * from library where kind = 'photo' and folder <> 'frame' and look is null order by taken desc")) {
       if (stop()) return;
-      const look = await previews.look(row, full(row.path)).catch(() => "");
+      // One that was only busy, or not there, is tried again next time. One that can't be read never will be.
+      const look = await previews.look(row, full(row.path)).catch((e) => (e.status === 415 && exists(full(row.path)) ? "" : null));
       if (stop()) return;
-      store.run("update library set look = ? where id = ? and modified = ?", look, row.id, row.modified);
+      if (look !== null) store.run("update library set look = ? where id = ? and modified = ?", look, row.id, row.modified);
+      await new Promise((r) => setTimeout(r, 20)); // everything else on the server comes first
     }
   }
   function passOnce() {
     if (closed || passing) return;
     passing = pass().catch((e) => { if (!closed) console.error("The first look through the photos failed:", e.message); }).finally(() => (passing = null));
   }
-  /** Sets of photos in a folder that look alike: taken within two minutes of each other, or looking just the same whenever they were taken. */
+  /** Sets of photos in a folder that look alike: taken within two minutes of each other, or looking much the same whenever they were taken. */
   function alikeSets(folder) {
     const rows = store.all("select id, taken, look, kept_at from library where folder = ? and kind = 'photo' and look is not null and look <> '' order by taken, id", folder);
+    for (const r of rows) r.n = numbers(r.look);
     const top = rows.map((_, i) => i);
     const find = (i) => { while (top[i] !== i) i = top[i] = top[top[i]]; return i; };
     const join = (a, b) => { top[find(b)] = find(a); };
-    const first = new Map();
+    const first = new Map(); // the rough fingerprint -> one of each closer one
     rows.forEach((r, i) => {
-      for (let j = i + 1; j < rows.length && j - i <= 40 && rows[j].taken - r.taken <= ALIKE_WITHIN; j += 1) if (apart(r.look, rows[j].look) <= ALIKE_BITS) join(i, j);
-      if (plain(r.look)) return;
-      if (first.has(r.look)) join(first.get(r.look), i);
-      else first.set(r.look, i);
+      if (plain(r.n)) return;
+      for (let j = i + 1; j < rows.length && j - i <= 40 && rows[j].taken - r.taken <= ALIKE_WITHIN; j += 1) if (apart(r.n, rows[j].n, 0, 2) <= ALIKE_BITS && !plain(rows[j].n)) join(i, j);
+      const key = r.look.slice(0, 16);
+      const others = first.get(key) || [];
+      const same = others.find((o) => apart(rows[o].n, r.n, 2, 10) <= CLOSE_BITS);
+      if (same !== undefined) join(same, i);
+      else first.set(key, others.concat(i));
     });
     const sets = new Map();
-    rows.forEach((r, i) => { const t = find(i); sets.set(t, (sets.get(t) || []).concat(r)); });
-    // A set someone has already said to keep all of isn't asked about again.
-    return [...sets.values()].filter((set) => set.length > 1 && set.some((r) => !r.kept_at)).sort((a, b) => b[b.length - 1].taken - a[a.length - 1].taken);
+    rows.forEach((r, i) => { const t = find(i); if (!sets.has(t)) sets.set(t, []); sets.get(t).push(r); });
+    // A long run is shown a dozen at a time. One where every photo has already been kept isn't asked about again.
+    const few = (set) => Array.from({ length: Math.ceil(set.length / SET) }, (_, i) => set.slice(i * SET, (i + 1) * SET));
+    return [...sets.values()].flatMap(few).filter((set) => set.length > 1 && set.some((r) => !r.kept_at)).sort((a, b) => b[b.length - 1].taken - a[a.length - 1].taken);
+  }
+  /** Which of a set to keep: one that's on the frame, then one already kept or in an album, then the camera's own file, then the biggest. */
+  const worth = (r) => [r.onFrame ? 1 : 0, r.kept_at ? 1 : 0, albumOf(r.path) ? 1 : 0, /\.(heic|heif|dng)$/i.test(r.path) ? 1 : 0, r.bytes];
+  const better = (a, b) => { const x = worth(a), y = worth(b); const i = x.findIndex((v, n) => v !== y[n]); return i >= 0 && x[i] > y[i]; };
+  async function asSet(rows) {
+    const full_ = rows.map((r) => store.get(`select ${FROM} where l.id = ?`, r.id)).filter(Boolean).map((r) => ({ ...r, ...store.get("select kept_at, modified from library where id = ?", r.id) }));
+    if (full_.length < 2) return null;
+    const best = full_.reduce((a, b) => (better(b, a) ? b : a));
+    const look = (r) => previews.tiny(r, full(r.path)).catch(() => null);
+    const model = await look(best);
+    const same = [];
+    for (const r of full_) {
+      if (r === best || r.onFrame || r.kept_at || !model) continue;
+      const it = await look(r);
+      if (it && samePicture(model, it)) same.push(r.id);
+    }
+    return { items: full_.map(({ kept_at, modified, ...r }) => show(r)), best: best.id, same };
   }
 
   /** Copies a file inside the place, to a name that isn't taken, and remembers it. */
@@ -340,16 +367,48 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
     fs.renameSync(from, to);
     store.run("update library set path = ?, folder = ?, name = ? where id = ?", relative(to), folder, path.basename(to), row.id);
   }
-  /** Deletes a photo or video for good, from here and the frame. The second copy keeps its own. */
-  function deleteOne(row) {
-    fs.rmSync(full(row.path), { force: true });
+  /** Puts a photo or video in Recently deleted, and takes it off the frame. The second copy keeps its own. */
+  function deleteOne(row, by) {
+    const from = full(row.path);
+    if (exists(from)) {
+      const file = `${BIN}/${row.id}${path.extname(row.path).toLowerCase()}`;
+      fs.mkdirSync(path.join(root(), BIN), { recursive: true });
+      fs.renameSync(from, full(file));
+      store.run("insert or replace into library_bin (id, folder, path, name, kind, bytes, modified, taken, added_at, added_by, focus, file, binned_at, binned_by) values (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        row.id, row.folder, row.path, row.name, row.kind, row.bytes, row.modified, row.taken, row.added_at, row.added_by, row.focus, file, Date.now(), by);
+    }
     for (const f of store.all("select * from library where folder = 'frame' and source = ?", row.id)) {
       fs.rmSync(full(f.path), { force: true });
       store.run("delete from library where id = ?", f.id);
       previews.forget(f.id);
     }
     store.run("delete from library where id = ?", row.id);
-    previews.forget(row.id);
+  }
+  /** Puts one back where it was, as kept, so it isn't asked about again. */
+  function restoreOne(id) {
+    const b = store.get("select * from library_bin where id = ?", String(id));
+    if (!b || !exists(full(b.file))) throw new Problem(404, "That one has already gone for good.");
+    const dir = path.dirname(full(b.path));
+    fs.mkdirSync(dir, { recursive: true });
+    const to = freeName(dir, path.basename(b.path));
+    fs.renameSync(full(b.file), to);
+    remember({ id: b.id, folder: b.folder, path: relative(to), name: b.name, kind: b.kind, bytes: b.bytes, modified: b.modified, taken: b.taken, addedAt: b.added_at, addedBy: b.added_by });
+    store.run("update library set kept_at = ?, focus = ?, poster = ? where id = ?", Date.now(), b.focus, 0, b.id);
+    store.run("delete from library_bin where id = ?", b.id);
+  }
+  /** Deletes what's in Recently deleted for good: all of it, or what has had its 30 days. */
+  async function emptyBin(before = Infinity) {
+    let n = 0;
+    let bytes = 0;
+    for (const b of store.all("select id, file, bytes from library_bin where binned_at < ?", before === Infinity ? Number.MAX_SAFE_INTEGER : before)) {
+      const ok = await fs.promises.rm(full(b.file), { force: true }).then(() => true, () => false);
+      if (!ok) continue;
+      store.run("delete from library_bin where id = ?", b.id);
+      previews.forget(b.id);
+      n += 1;
+      bytes += b.bytes;
+    }
+    return { done: n, bytes };
   }
   /** The same thing to many photos. Says how many it did, and which it couldn't. */
   async function many(input, user) {
@@ -369,7 +428,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
           await setFrame(id, true, user.name, true);
         } else if (what === "unframe") await setFrame(id, false, user.name, true);
         else if (what === "move") moveOne(row, folder, album);
-        else if (what === "delete") deleteOne(row);
+        else if (what === "delete") deleteOne(row, user.name);
         else if (what === "unsort") store.run("update library set kept_at = null, passed_at = null where id = ?", id);
         else store.run(`update library set ${what === "keep" ? "kept_at" : "passed_at"} = ? where id = ?`, Date.now(), id);
         done.push(id);
@@ -481,9 +540,9 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
 
   /* ---- A new place, and the second copy ---- */
   /** Copies what isn't at `to` yet, checking each one. Never writes over anything: a changed file goes in beside the old one. */
-  async function copyAll(from, to, progress) {
+  async function copyAll(from, to, progress, bin = false) {
     const list = [];
-    for (const name of Object.values(FOLDERS)) for await (const at of walk(from, name)) list.push(at);
+    for (const name of [...Object.values(FOLDERS), ...(bin ? [BIN] : [])]) for await (const at of walk(from, name)) list.push(at);
     progress.total = list.length;
     progress.done = 0;
     let copied = 0;
@@ -525,7 +584,7 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       if (!thereAt(to)) throw new Problem(503, "The new place isn't there. Check the drive is plugged in.");
       setUp(to);
       if (looking) await looking;
-      if (thereAt(from)) while (await copyAll(from, to, moving)); // again until nothing new came in meanwhile
+      if (thereAt(from)) while (await copyAll(from, to, moving, true)); // again until nothing new came in meanwhile
       else if (place()) throw new Problem(503, "The drive your photos are on now isn't there, so they can't be moved. Plug it in and BooBooHome will carry on.");
       store.setSetting("photo_place", { root: to, before: place() ? from : null });
       store.setSetting("photo_move_problem", null);
@@ -670,25 +729,64 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       return rows.map(show);
     },
     /** The first few sets of look-alikes, newest first, each oldest first. */
-    alike(folder) {
+    async alike(folder, skip) {
       oneOf(folder, "Which photos", ["work", "personal"]);
-      const sets = alikeSets(folder);
-      const one = (r) => show(store.get(`select ${FROM} where l.id = ?`, r.id));
-      return { sets: sets.slice(0, 20).map((set) => set.slice(0, 30).map(one)), more: Math.max(0, sets.length - 20), looking: toLook() };
+      needPlace();
+      const from = Math.max(0, Math.floor(Number(skip)) || 0);
+      const all = alikeSets(folder);
+      const sets = [];
+      for (const set of all.slice(from, from + 10)) sets.push(await asSet(set));
+      return { sets: sets.filter(Boolean), more: Math.max(0, all.length - from - 10), looking: toLook() };
     },
-    /** Deletes the moving part of every Live Photo in a folder, for good. The photo itself is never touched, and has to be there. */
-    dropLive(folder) {
+    /** Recently deleted, newest first. */
+    bin: () => ({
+      days: BIN_DAYS, ...store.get("select count(*) as n, coalesce(sum(bytes), 0) as bytes from library_bin"),
+      items: store.all("select id, kind, name, bytes, taken, folder, binned_at as at from library_bin order by binned_at desc, id limit 300"),
+    }),
+    restore(ids) {
+      needStill();
+      if (!Array.isArray(ids) || !ids.length || ids.length > 500) throw new Problem(400, "Choose some first (up to 500 at a time).");
+      const done = [];
+      let why = null;
+      for (const id of new Set(ids)) {
+        try {
+          restoreOne(id);
+          done.push(id);
+        } catch (error) {
+          why = why || (error instanceof Problem ? error.message : "That one is being used by something else. Try again in a minute.");
+        }
+      }
+      return { done, why };
+    },
+    emptyBin() {
+      needStill();
+      return emptyBin();
+    },
+    /** Puts the moving part of every Live Photo in a folder in Recently deleted. The photo itself is never touched, and has to be there. */
+    async dropLive(folder, by) {
       oneOf(folder, "Which photos", ["work", "personal"]);
       needStill();
       let done = 0;
       let bytes = 0;
+      let missed = 0;
       for (const { video, still } of livePairs(folder)) {
-        if (video.live !== 1 || !exists(full(still.path)) || !exists(full(video.path))) continue;
-        deleteOne(video);
-        done += 1;
-        bytes += video.bytes;
+        if (video.live !== 1) continue;
+        try {
+          // The photo has to really be there, whole, before its video goes.
+          const photo = await fs.promises.stat(full(still.path)).catch(() => null);
+          if (!photo || photo.size !== still.bytes || !exists(full(video.path))) continue;
+          needStill();
+          const row = store.get("select * from library where id = ?", video.id);
+          if (!row || row.path !== video.path) continue;
+          deleteOne(row, by);
+          done += 1;
+          bytes += video.bytes;
+        } catch (error) {
+          if (error instanceof Problem) throw error;
+          missed += 1; // busy just now; the rest still go
+        }
       }
-      return { done, bytes };
+      return { done, bytes, missed };
     },
     /** Which of these a phone has picked are already here, by name and size. */
     have(input) {
@@ -704,7 +802,9 @@ function makeLibrary(store, { choicesDir = null, onFrame = () => {}, onState = (
       store.run("update library set poster = 1 where id = ?", id);
     },
     /** A picture of it to show: "s" for the grid, "l" for a whole screen. Never holds where it was taken. */
-    async preview(id, size, { frameOnly = false } = {}) {
+    async preview(id, size, { frameOnly = false, bin = false } = {}) {
+      const old = bin && store.get("select * from library_bin where id = ?", String(id));
+      if (old && old.kind === "photo") return previews.get(old, full(old.file), size);
       const row = get(id);
       if (frameOnly && row.folder !== "frame") throw new Problem(404, "That photo isn't there any more.");
       if (row.kind !== "photo") {

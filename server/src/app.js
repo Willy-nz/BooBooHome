@@ -437,9 +437,12 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
     "GET /api/library/shape": ["signed", (c) => library.shape(c.query.get("folder"))],
     "GET /api/library/next": ["signed", (c) => ({ items: library.next(c.query.get("folder"), c.query.get("what")) })],
     "POST /api/library/have": ["signed", (c) => ({ have: library.have(c.body) })],
-    "GET /api/library/alike": ["signed", (c) => library.alike(c.query.get("folder"))],
-    "POST /api/library/live": ["admin", (c) => library.dropLive(c.body.folder)],
-    // Deleting is for good, so it's only for admins.
+    "GET /api/library/alike": ["signed", (c) => library.alike(c.query.get("folder"), c.query.get("skip"))],
+    "POST /api/library/live": ["admin", (c) => library.dropLive(c.body.folder, c.user.name)],
+    "GET /api/library/bin": ["admin", () => library.bin()],
+    "POST /api/library/restore": ["admin", (c) => library.restore(c.body.ids)],
+    "POST /api/library/empty": ["admin", () => library.emptyBin()],
+    // Deleting is only for admins.
     "POST /api/library/many": ["signed", (c) => {
       if (c.body.do === "delete" && c.user.role !== "admin") throw new Problem(403, "Only an admin login can delete photos.");
       return library.many(c.body, c.user);
@@ -785,7 +788,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
         if (kept) {
           allow("signed");
           if (kept[2] === "original") return sendFile(request, response, library.original(kept[1]), url.searchParams.has("save"));
-          const body = await library.preview(kept[1], kept[2][0]);
+          const body = await library.preview(kept[1], kept[2][0], { bin: Boolean(user && user.role === "admin") });
           response.writeHead(200, { "content-type": "image/jpeg", "content-length": body.length, "cache-control": "private, max-age=86400" });
           return response.end(request.method === "HEAD" ? undefined : body);
         }

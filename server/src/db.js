@@ -96,11 +96,18 @@ const MIGRATIONS = [
   `,
   // When the AI said it had finished with a photo. It goes a day later.
   `alter table kitchen_photos add column looked_at integer;`,
-  // The first look through, done by this server and nothing else (library.js). "look" is a small fingerprint of how a photo looks, for
+  // The first look through, done by this server and nothing else (library.js). "look" is a fingerprint of how a photo looks (previews.js), for
   // finding look-alikes ("" when it couldn't be read). "live" is 1 when a video is the moving part of a Live Photo whose still is beside it.
   `
   alter table library add column look text;
   alter table library add column live integer;
+  `,
+  // Recently deleted: still in the place's .deleted folder, for 30 days (library.js).
+  `
+  create table library_bin (
+    id text primary key, folder text not null, path text not null, name text not null, kind text not null, bytes integer not null, modified integer not null,
+    taken integer not null, added_at integer not null, added_by text not null, focus text, file text not null, binned_at integer not null, binned_by text not null
+  ) strict;
   `,
 ];
 

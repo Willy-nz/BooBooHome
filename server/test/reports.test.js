@@ -111,7 +111,7 @@ test("the kitchen screen and logins that aren't admins get no money until an adm
   assert.deepEqual(seen.data.reports[0].tiles.map((x) => x.id), ["orders", "best"]);
   assert.deepEqual(seen.data.reports[0].tiles[1].series.map((x) => x.label), ["Orders"]);
   assert.equal(seen.data.hidden, true);
-  assert.ok(!/4,?32[12]|9,?876|777|\$/.test(seen.buffer.toString()), "nothing money anywhere in the answer");
+  assert.ok(!/4,?32[12]|9,?876|777|\$/.test(seen.buffer.toString().replace(/"at":\d+/g, "")), "nothing money anywhere in the answer");
   await b.call("PUT", "/api/reports", { ...PICK, money: true });
   assert.equal((await screen.get("/api/reports")).data.reports[0].tiles[0].items[0].value, "$4,322");
   for (const [m, w] of [["GET", "/api/reports/choices"], ["POST", "/api/reports/start"], ["PUT", "/api/reports"], ["DELETE", "/api/reports"]]) assert.ok([401, 403].includes((await screen.call(m, w, m === "GET" ? undefined : {})).status), `${m} ${w}`);
