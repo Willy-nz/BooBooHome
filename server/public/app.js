@@ -877,33 +877,86 @@
     fill.style.width = Math.max(0, Math.min(100, part)) + "%";
     return h("div", { class: "bar", role: "img", "aria-label": label + " " + Math.round(part) + "%" }, fill);
   }
-  function howLong(mins) {
-    const n = mins < 60 ? Math.max(1, Math.round(mins)) : mins < 2880 ? Math.round(mins / 60) : Math.round(mins / 1440);
-    return n + (mins < 60 ? " minute" : mins < 2880 ? " hour" : " day") + (n === 1 ? "" : "s");
+  function uptime(mins) {
+    const hours = Math.floor(mins / 60);
+    return (hours >= 24 ? Math.floor(hours / 24) + "d " : "") + (hours ? hours % 24 + "h " : "") + mins % 60 + "m";
   }
   function stamp(ms) { const d = new Date(ms + S.skew); return (iso(d) === today() ? "" : sayDate(iso(d)) + ", ") + clockTime(d) + (d.getHours() < 12 ? " am" : " pm"); }
   function streamRow(x) {
-    const left = x.seconds ? Math.max(0, Math.round((x.seconds - x.at) / 60)) : 0;
-    return h("div", { class: "row stream" }, cover(x.art, "tiny"), h("div", { class: "grow" }, h("p", { class: "one" }, h("b", {}, x.title)), x.about ? h("p", { class: "small one" }, x.about) : null,
-      h("p", { class: "small q" }, [x.kind, x.who, x.where ? "on " + x.where : "", x.away ? "away from home" : "", x.paused ? "paused" : left ? left + " min left" : ""].filter(Boolean).join(" · ")),
-      x.converting ? h("p", { class: "small q" }, "Converting the picture, which works the computer harder") : null,
-      x.seconds ? bar(x.at / x.seconds * 100, "How far through") : null));
+    const elapsed = Math.max(0, Math.min(x.seconds, x.at));
+    const time = function (n) { return (n >= 3600 ? Math.floor(n / 3600) + ":" : "") + pad(Math.floor(n / 60) % 60) + ":" + pad(n % 60); };
+    const state = { paused: "Paused", playing: "Playing", buffering: "Buffering" }[x.status] || (x.paused ? "Paused" : "");
+    const art = cover(x.art, "poster" + (x.kind === "Music" ? " album" : ""));
+    art.insertBefore(musicIcon(x.paused ? "pause" : "play"), art.firstChild);
+    const speed = x.kbps ? (x.kbps >= 1000 ? (x.kbps / 1000).toFixed(1) + " Mbps" : x.kbps + " kbps") : "";
+    return h("article", { class: "stream" },
+      h("div", { class: "mon-media" }, art, h("div", { class: "grow" },
+        h("p", { class: "mon-label" }, [state, x.kind].filter(Boolean).join(" · ")),
+        h("strong", { class: "mon-title" }, x.title),
+        x.about ? h("p", { class: "small q" }, x.about) : null,
+        h("p", { class: "mon-viewer small" }, [x.who, x.where, x.away ? "Remote" : ""].filter(Boolean).join(" · ")))),
+      x.seconds > 0 ? h("div", { class: "timeline" }, bar(elapsed / x.seconds * 100, "Played"),
+        h("div", { class: "row small q" }, h("span", { class: "grow" }, time(elapsed) + " / " + time(x.seconds)), Math.ceil((x.seconds - elapsed) / 60) + " min left")) : null,
+      x.method || speed ? h("div", { class: "row small playback" }, h("b", { class: "grow" + (x.converting ? " mon-hot" : "") }, x.method), speed) : null);
+  }
+  function serviceInfo(s) {
+    return h("p", { class: "small " + (s.state === "up" ? "q" : "mon-hot") }, s.about + (s.state !== "up" && s.since ? ", since " + stamp(s.since) : ""));
+  }
+  function plexPanel(s) {
+    const streams = s.streams || [];
+    const heavy = streams.filter(function (x) { return x.converting; }).length;
+    return h("section", { class: "card plex-panel" },
+      h("div", { class: "row" }, h("b", { class: "grow mon-title" }, "Plex", h("i", { class: "plex-mark" })),
+        h("i", { class: "light " + s.state }), h("span", { class: "small" }, s.state === "up" ? "Online" : "Offline")),
+      streams.length ? h("p", { class: "small q" }, streams.length + (streams.length === 1 ? " session" : " sessions") + (heavy ? " · " + heavy + " converting video" : "")) : serviceInfo(s),
+      streams.map(streamRow));
+  }
+  function usageChart(history, key) {
+    if (history.length < 2) return null;
+    const end = history[history.length - 1].at;
+    const points = history.map(function (sample) {
+      return (300 - (end - sample.at) / 1000) + "," + (100 - sample[key]);
+    });
+    const start = 300 - (end - history[0].at) / 1000;
+    const line = points.join(" ");
+    const chart = svg(3, [
+      ["path", { d: "M0 50H300 M0 100H300", stroke: "var(--line)", "stroke-dasharray": "4 3" }],
+      ["polygon", { points: start + ",100 " + line + " 300,100", fill: "currentColor", opacity: ".13" }],
+      ["polyline", { points: line, stroke: "currentColor", "stroke-width": 2, "stroke-linejoin": "round", "vector-effect": "non-scaling-stroke", fill: "none" }],
+    ]);
+    chart.setAttribute("viewBox", "0 -3 300 106");
+    chart.setAttribute("preserveAspectRatio", "none");
+    chart.style.width = "100%";
+    return chart;
+  }
+  function computerPanel(c, services) {
+    const gb = function (n) { return (n / 1073741824).toFixed(1); };
+    const history = c.history || [];
+    function metric(name, key, value, about) {
+      return h("div", { class: "mon-metric" },
+        h("b", { class: "mon-label" }, name),
+        h("strong", { class: "mon-value" + (value >= 90 ? " mon-hot" : "") }, value === null ? "…" : Math.round(value) + "%"),
+        usageChart(history, key) || (value !== null ? bar(value, name) : null),
+        h("p", { class: "small q" }, about));
+    }
+    return h("section", { class: "card" },
+      h("div", { class: "row" }, h("b", { class: "grow mon-title" }, "Computer"), h("span", { class: "small q" }, "Up " + uptime(c.upMinutes))),
+      h("div", { class: "mon-stats" },
+        metric("CPU", "cpu", c.cpu, history.length > 1 ? "Peak " + Math.max.apply(null, history.map(function (s) { return s.cpu; })) + "%" : "Measuring…"),
+        metric("RAM", "ram", c.memory.used / c.memory.total * 100, gb(c.memory.used) + " / " + gb(c.memory.total) + " GB")),
+      history.length > 1 ? h("p", { class: "small q mon-scale" }, "Last 5 minutes · 0–100%") : null,
+      services.map(function (s) {
+        return h("div", { class: "row mon-service" }, h("i", { class: "light " + s.state }), h("div", { class: "grow" }, h("b", {}, s.name), serviceInfo(s)));
+      }));
   }
   function serverBody() {
     const m = V.now;
     if (!m) return h("div", { class: "smon", id: "smon" }, h("section", { class: "card full" }, h("p", {}, V.problem || "Having a look…")));
-    const c = m.computer;
-    const gb = function (n) { return (n / 1073741824).toFixed(1); };
-    const mem = c.memory.used / c.memory.total * 100;
-    const meter = function (name, part, about) { return h("section", { class: "card col" }, h("div", { class: "row" }, h("div", { class: "grow" }, bigger(name, 1.4)), bigger(part === null ? "…" : Math.round(part) + "%", 1.4)), bar(part || 0, name), h("p", { class: "q" }, about)); };
-    return h("div", { class: "smon", id: "smon" }, V.problem ? h("p", { class: "warn small full" }, V.problem + " This may be out of date.") : null,
-      m.services.map(function (s) {
-        const up = s.state === "up";
-        return h("section", { class: "card col" + (s.id === "plex" ? " full" : "") }, h("div", { class: "row" }, h("i", { class: "light " + s.state }), h("div", { class: "grow" }, bigger(s.name, 1.4), h("p", { class: up ? "q" : "" }, s.about + (!up && s.since ? ", since " + stamp(s.since) : "")))), s.streams && s.streams.length ? s.streams.map(streamRow) : null);
-      }),
-      meter("CPU", c.cpu, c.cpu === null ? "Measuring" : c.cpu >= 90 ? "Flat out" : c.cpu >= 65 ? "Busy" : "Fine"),
-      meter("RAM", mem, gb(c.memory.used) + " of " + gb(c.memory.total) + " GB in use"),
-      h("p", { class: "small q full" }, "The computer has been on for " + howLong(c.upMinutes) + ". This page keeps itself up to date."));
+    const plex = m.services.find(function (s) { return s.id === "plex"; });
+    return h("div", { class: "smon", id: "smon" },
+      h("p", { class: "small full " + (V.problem ? "warn" : "q") },
+        V.problem ? V.problem + " Showing earlier readings. " : "", m.checkedAt ? "Checked " + stamp(m.checkedAt) : "", V.problem ? "" : " · Updates automatically"),
+      plex ? plexPanel(plex) : null, h("div", { class: "mon-system" }, computerPanel(m.computer, m.services.filter(function (s) { return s !== plex; }))));
   }
   setInterval(function () { if (S.page === "server" && mayMonitor() && !document.hidden && Date.now() - V.at > 4500) loadMonitor(); }, 1000);
 
@@ -2173,7 +2226,7 @@
     },
     server: function () {
       const body = serverBody();
-      if (S.state.screen && V.now) body.appendChild(h("section", { class: "card row full" }, h("div", { class: "grow" }, bigger("Can this screen play videos?", 1.4), h("p", { class: "q" }, "Plays three short, grainy test clips with no sound. Takes half a minute.")), button("btn", "Try it", doing(tryVideos))));
+      if (S.state.screen && V.now) body.querySelector(".mon-system").appendChild(h("section", { class: "card row full" }, h("div", { class: "grow" }, bigger("Can this screen play videos?", 1.4), h("p", { class: "q" }, "Plays three short, grainy test clips with no sound. Takes half a minute.")), button("btn", "Try it", doing(tryVideos))));
       return kpage("Server", body, null);
     },
     music: function () { return kpage("Music", musicBody(), null); },
