@@ -19,13 +19,13 @@ The fridge is a slim brushed-steel one with the freezer on top. The steel outsid
 | `freezer.webp` | 1600 x 500 | Pale, frosty blue-white. Two rows of exactly equal height, with one shelf across the middle. |
 | `fridge.webp` | 1600 x 1000 | Bright, cool white. Four rows of exactly equal height: three glass shelves, then a clear veg drawer as the bottom row. |
 | `bar.webp` | 1000 x 1200 | The bar freezer, a small plain white one. Four clear, frosty pull-out drawers, one above the other, each exactly the same height, each with a wide moulded handle near its top edge and white plastic between them. Seen straight on, no door. |
-| `pantry.webp` | 1200 x 1200 | Warm wood. Four rows of exactly equal height, with three wooden shelves. |
+| `pantry.webp` | 1200 x 1200 | White cabinet. Four rows of exactly equal height, each ending in a white shelf. |
 
 - Food sits on the bottom edge of each row, so draw each shelf right on the line between two rows.
 - Keep them plain and light: dark writing goes on top.
 - They get stretched to fit different screens. Leave out round lights, dials and anything else that looks wrong when it's stretched.
 
-Done (0.13.1): `fridge.webp`, `freezer.webp` and `bar.webp`, cut from drawings of the whole open fridge and freezer. `pantry.webp` (0.14.0) the same way. Still to draw: the food.
+Done (0.13.1): `fridge.webp`, `freezer.webp` and `bar.webp`, cut from drawings of the whole open fridge and freezer. `pantry.webp` (0.14.1, white like the real one) the same way. Still to draw: the food.
 
 ## The food
 
