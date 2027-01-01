@@ -42,6 +42,13 @@ namespace BooBooHome.Tray
                 shoot("Photos", "1-photos");
                 window.Show(Server.Read(sample(true)));
                 foreach (var page in new[] { "Home", "Phones", "Kitchen screen", "Photos", "Updates", "Backups", "Settings" }) shoot(page, "2-" + page.Replace(' ', '-').ToLowerInvariant());
+                window.Go("Logins");
+                shoot("Logins", "2-logins-closed");
+                const string people = "\"users\":[{\"id\":1,\"username\":\"alex\",\"name\":\"Alex\",\"role\":\"admin\",\"seenAt\":1798700000000},{\"id\":2,\"username\":\"robin\",\"name\":\"Robin\",\"role\":\"member\",\"seenAt\":0}]";
+                window.ShowLogins("{\"error\":null," + people + ",\"link\":null}");
+                shoot("Logins", "2-logins");
+                window.ShowLogins("{\"error\":null," + people + ",\"link\":{\"for\":\"Robin\",\"hours\":24,\"link\":\"https://home-pc.tail1a2b3c.ts.net:8443/#join=made-up\",\"qr\":[\"" + string.Join("\",\"", qr) + "\"]}}");
+                shoot("Logins", "2-logins-link");
                 window.Show(null);
                 shoot("Home", "3-not-answering");
             }

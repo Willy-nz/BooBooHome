@@ -28,6 +28,23 @@ namespace BooBooHome.Tray
         public DateTime CopiedAt;
     }
 
+    /// <summary>The logins, and a link just made. Only an administrator gets these (tools.ps1, server/src/logins.js); /api/window never has them.</summary>
+    internal sealed class LoginList
+    {
+        public string Error, LinkFor, Link;
+        public int LinkHours;
+        public string[] LinkQr;
+        public Login[] Users;
+    }
+
+    internal sealed class Login
+    {
+        public int Id;
+        public string Username, Name;
+        public bool Admin;
+        public DateTime SeenAt;
+    }
+
     internal static class Server
     {
         public const string Address = "http://localhost:8099";
@@ -96,6 +113,23 @@ namespace BooBooHome.Tray
                 UpdateState = progress == null ? null : Words(progress, "state"), UpdateMessage = progress == null ? null : Words(progress, "message"), UpdateAt = progress == null ? DateTime.MinValue : Time(progress, "at"),
                 Photos = ReadPhotos(Get(all, "photos") as Dictionary<string, object>),
             };
+        }
+        public static LoginList ReadLogins(string json)
+        {
+            var all = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(json);
+            var list = new LoginList { Error = Words(all, "error") };
+            list.Users = Array.ConvertAll((object[])all["users"], delegate(object item)
+            {
+                var u = (Dictionary<string, object>)item;
+                return new Login { Id = Convert.ToInt32(u["id"]), Username = Words(u, "username"), Name = Words(u, "name"), Admin = Words(u, "role") == "admin", SeenAt = Time(u, "seenAt") };
+            });
+            var link = Get(all, "link") as Dictionary<string, object>;
+            if (link != null) { list.LinkFor = Words(link, "for"); list.Link = Words(link, "link"); list.LinkHours = Convert.ToInt32(link["hours"]); list.LinkQr = List(link, "qr"); }
+            return list;
+        }
+        public static string LoginJob(string what, int id, string name, string role)
+        {
+            return new JavaScriptSerializer().Serialize(new Dictionary<string, object> { { "do", what }, { "id", id }, { "name", name }, { "role", role } });
         }
         private static PhotoInfo ReadPhotos(Dictionary<string, object> all)
         {

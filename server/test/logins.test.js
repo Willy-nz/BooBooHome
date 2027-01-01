@@ -1,7 +1,11 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
 const { start, totpCode, nowStep } = require("./helpers");
+const { manageLogins } = require("../src/logins");
 
 test("authenticator codes match the RFC 6238 examples", () => {
   const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"; // "12345678901234567890"
@@ -139,4 +143,46 @@ test("a screen is linked by a parent typing its code, can use the calendar only,
   const id = (await admin.get("/api/screens")).data.screens[0].id;
   await admin.del(`/api/screens/${id}`);
   assert.equal((await screen.get("/api/weather")).status, 401);
+});
+
+test("the server's window can list, add, reset and remove logins, but never the only admin", async (t) => {
+  const s = await start(t);
+  const manage = (job) => manageLogins(s.store, s.app.auth, 8099, job);
+  assert.match(manage({ do: "add", name: "Robin", role: "member" }).error, /first login/);
+  const { b: admin } = await s.parent();
+  const list = manage({ do: "list" });
+  assert.equal(list.error, null);
+  assert.deepEqual(Object.keys(list.users[0]).sort(), ["id", "name", "role", "seenAt", "username"], "nothing secret is listed");
+  assert.ok(list.users[0].seenAt > 0);
+
+  const added = manage({ do: "add", name: "Robin", role: "member" });
+  assert.match(added.link.link, /^http:\/\/localhost:8099\/#join=/);
+  assert.equal(added.link.qr, null, "no code to scan for a link that only opens on the server");
+  const robin = s.browser();
+  await s.join(robin, added.link.link.split("#join=")[1], "robin");
+  assert.equal((await robin.get("/api/state")).data.me.role, "member");
+
+  fs.writeFileSync(path.join(s.dir, "public-url.txt"), "https://home-pc.tail1234.ts.net:8443");
+  const id = manage({ do: "list" }).users.find((u) => u.username === "robin").id;
+  const reset = manage({ do: "reset", id });
+  assert.match(reset.link.link, /^https:\/\/home-pc\.tail1234\.ts\.net:8443\/#join=/);
+  assert.ok(reset.link.qr.length > 20);
+  assert.equal((await robin.get("/api/photos")).status, 200, "nothing changes until the link is used");
+
+  assert.match(manage({ do: "remove", id: 1 }).error, /only admin/);
+  assert.equal((await admin.get("/api/logins")).status, 200);
+  assert.deepEqual(manage({ do: "remove", id }).users.map((u) => u.username), ["alex"]);
+  assert.equal((await robin.get("/api/photos")).status, 401);
+  assert.match(manage({ do: "reset", id }).error, /already been removed/);
+  assert.ok(manage({ do: "constructor" }).error);
+  assert.equal((await admin.call("GET", "/api/window", null, { "x-booboohome-window": "1" })).data.users, undefined);
+});
+
+test("the window's command answers in plain ASCII, whatever a name has in it", async (t) => {
+  const s = await start(t);
+  await s.parent();
+  const job = Buffer.from(JSON.stringify({ do: "add", name: "Zoë Māia", role: "admin" })).toString("base64");
+  const out = execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", path.join(__dirname, "../src/main.js"), "logins", job], { env: { ...process.env, BOOBOOHOME_DATA: s.dir }, encoding: "utf8" });
+  assert.match(out, /^[\x20-\x7e]+\n$/);
+  assert.equal(JSON.parse(out).link.for, "Zoë Māia");
 });

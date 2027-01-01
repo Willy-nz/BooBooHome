@@ -50,9 +50,11 @@ namespace BooBooHome.Tray
                 using (icon = new NotifyIcon())
                 using (var timer = new System.Windows.Forms.Timer())
                 {
-                    window = new MainWindow(new Icon(large), Image.FromStream(Picture("logo.png"))) { Unlock = Unlock, Refreshed = Check };
+                    window = new MainWindow(new Icon(large), Image.FromStream(Picture("logo.png"))) { Refreshed = Check };
                     window.Tool = delegate(string action, Action done) { RunTool(action, null, done); };
                     window.PickFolder = PickFolder;
+                    // As base64, so no name can be read as anything else by the script.
+                    window.LoginTool = delegate(string job, Action<string> got, Action done) { RunTool("logins", null, done, " -Job " + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(job)), got); };
                     var handle = window.Handle; // so other threads can reach it before it's first shown
                     icon.Icon = new Icon(stream, SystemInformation.SmallIconSize);
                     icon.Text = Title;
@@ -162,6 +164,29 @@ namespace BooBooHome.Tray
             MessageBox.Show(message, Title, MessageBoxButtons.OK, problem ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
 
+        /// <summary>A new login: a name and what they can use, as the two parts of an array. Null when they changed their mind.</summary>
+        public static string[] AskNewLogin(Form owner)
+        {
+            using (var form = new Form { Text = "Add someone", FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent, Font = new Font("Segoe UI", 10f), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16) })
+            using (var layout = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, WrapContents = false })
+            {
+                var name = new TextBox { Width = 320, MaxLength = 40, AccessibleName = "Their name" };
+                var member = new RadioButton { Text = "Calendar and photos", AutoSize = true, Checked = true };
+                var admin = new RadioButton { Text = "Everything, including settings", AutoSize = true };
+                var ok = new Button { Text = "Make their link", DialogResult = DialogResult.OK, AutoSize = true, Enabled = false };
+                name.TextChanged += delegate { ok.Enabled = name.Text.Trim().Length > 0; };
+                layout.Controls.AddRange(new Control[] { new Label { Text = "Their name", AutoSize = true }, name, new Label { Text = "They can use", AutoSize = true, Margin = new Padding(3, 12, 3, 0) }, member, admin, ok });
+                form.Controls.Add(layout);
+                form.AcceptButton = ok;
+                return form.ShowDialog(owner) == DialogResult.OK ? new[] { name.Text.Trim(), admin.Checked ? "admin" : "member" } : null;
+            }
+        }
+
+        public static bool Sure(string question)
+        {
+            return MessageBox.Show(window, question, Title, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+        }
+
         private static void Unlock()
         {
             using (var form = new Form { Text = Title, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, StartPosition = FormStartPosition.CenterScreen, Font = new Font("Segoe UI", 10f), AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(16) })
@@ -197,7 +222,7 @@ namespace BooBooHome.Tray
             }
         }
 
-        private static async void RunToolAsync(string action, string username, string script, string result, Action done, string more)
+        private static async void RunToolAsync(string action, string username, string script, string result, Action done, string more, Action<string> got)
         {
             try
             {
@@ -207,7 +232,7 @@ namespace BooBooHome.Tray
                 {
                     await Task.Run(() => process.WaitForExit());
                 }
-                Show(result);
+                Show(result, got);
             }
             catch (Win32Exception)
             {
@@ -221,10 +246,11 @@ namespace BooBooHome.Tray
             }
         }
 
-        private static void Show(string result)
+        private static void Show(string result, Action<string> got)
         {
             var lines = File.Exists(result) ? File.ReadAllText(result).Replace("\r\n", "\n").TrimEnd('\n').Split('\n') : new string[0];
             if (lines.Length < 2) { Say("That didn't finish. Try again.", true); return; }
+            if (got != null && lines[0] == "ok") { got(lines[1]); return; }
             // The message can be several lines; an address to open, if there is one, is the last.
             var last = lines[lines.Length - 1];
             var url = lines.Length > 2 && (last.StartsWith("http://localhost:", StringComparison.Ordinal) || last.StartsWith("https://", StringComparison.Ordinal)) ? last : null;
@@ -234,13 +260,13 @@ namespace BooBooHome.Tray
         }
 
         /// <summary>From the menu this carries on in the background; from a shortcut it waits until it's done.</summary>
-        private static void RunTool(string action, string username, Action done, string more = "")
+        private static void RunTool(string action, string username, Action done, string more = "", Action<string> got = null)
         {
             if (working) { if (done != null) done(); return; }
             working = true;
             var script = Path.GetFullPath(Path.Combine(Application.StartupPath, "..\\scripts\\tools.ps1"));
             var result = Path.Combine(Path.GetTempPath(), "booboohome-" + Guid.NewGuid().ToString("N") + ".txt");
-            RunToolAsync(action, username, script, result, done, more);
+            RunToolAsync(action, username, script, result, done, more, got);
             if (icon != null) return;
             while (working) { Application.DoEvents(); Thread.Sleep(50); }
         }

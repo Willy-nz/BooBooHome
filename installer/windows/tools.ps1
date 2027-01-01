@@ -1,9 +1,11 @@
 # The jobs on the tray icon's menu that need an administrator. BooBooHomeTray.exe runs this after Windows asks for permission,
 # then shows what ResultFile says: "ok" or "error", a message, and maybe an address to open.
 param(
-  [Parameter(Mandatory = $true)][ValidateSet('setup', 'phones-on', 'phones-off', 'unlock', 'restart', 'photos-place', 'photos-copy')][string]$Action,
+  [Parameter(Mandatory = $true)][ValidateSet('setup', 'phones-on', 'phones-off', 'unlock', 'logins', 'restart', 'photos-place', 'photos-copy')][string]$Action,
   [Parameter(Mandatory = $true)][string]$ResultFile,
   [string]$Username = '',
+  # For the Logins page: what to do, as JSON in base64. The answer is JSON too, in place of a message.
+  [ValidatePattern('^[A-Za-z0-9+/=]*$')][string]$Job = '',
   # For the photo jobs: the chosen folder as base64 (any name can be in it), and who may open the photos in Windows.
   [string]$Folder = '',
   [ValidatePattern('^(S-1-[0-9-]+)?$')][string]$User = ''
@@ -101,6 +103,13 @@ try {
     'restart' {
       Restart-Service -Name 'BooBooHome' -Force
       Say 'ok' 'BooBooHome has been restarted.'
+    }
+    'logins' {
+      $env:BOOBOOHOME_DATA = $Data
+      $env:BOOBOOHOME_PORT = "$Port"
+      $lines = & (Join-Path $InstallDir 'node\node.exe') '--disable-warning=ExperimentalWarning' (Join-Path $InstallDir 'app\src\main.js') 'logins' $Job
+      if ($LASTEXITCODE -ne 0) { throw 'BooBooHome couldn''t open its logins. Try again.' }
+      Say 'ok' ("$($lines | Select-Object -Last 1)".Trim())
     }
     'unlock' {
       $env:BOOBOOHOME_DATA = $Data

@@ -8,6 +8,7 @@ const path = require("node:path");
 const qrcode = require("qrcode-generator");
 const { Problem, sha256, newToken, text, oneOf, wallClock, Limiter, addressKey } = require("./util");
 const { makeAuth } = require("./auth");
+const { qrRows, publicAddress } = require("./logins");
 const { makeCalendar } = require("./calendar");
 const { makeWorkShare } = require("./work-share");
 const { makeStock } = require("./stock");
@@ -40,14 +41,6 @@ function qrPicture(value) {
   qr.addData(value);
   qr.make();
   return `data:image/svg+xml;base64,${Buffer.from(qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true })).toString("base64")}`;
-}
-/** The same picture as rows of 1s and 0s, for the server's window to draw. */
-function qrRows(value) {
-  const qr = qrcode(0, "M");
-  qr.addData(value);
-  qr.make();
-  const n = qr.getModuleCount();
-  return Array.from({ length: n }, (_, y) => Array.from({ length: n }, (__, x) => (qr.isDark(y, x) ? "1" : "0")).join(""));
 }
 /** This computer's addresses on the home network. */
 function homeAddresses() {
@@ -112,14 +105,7 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
 
   const people = () => store.all("select id, name, kind, colour from people order by sort, id");
   const household = () => ({ colourBy: store.setting("colour_by", "person"), place: (store.setting("place") || {}).name || null });
-  const readPublicAddress = () => {
-    try {
-      const url = new URL(fs.readFileSync(path.join(store.dataDir, "public-url.txt"), "utf8").trim());
-      return url.protocol === "https:" ? url.origin : null;
-    } catch {
-      return null;
-    }
-  };
+  const readPublicAddress = () => publicAddress(store.dataDir);
 
   const linkLimit = new Limiter(40, 10 * 60000);
   const layoutOf = (c) => (c.user ? `home_layout_user_${c.user.id}` : `home_layout_screen_${c.screen.id}`);
@@ -856,6 +842,8 @@ function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, 
 
   const timers = [
     setInterval(() => {
+      // A login removed from the server's window goes straight from the database, so its open pages are let go here.
+      dropClients((client) => client.userId && !store.get("select 1 as x from users where id = ?", client.userId));
       for (const client of live) client.response.write(": still here\n\n");
       if (live.size) calendar.tohyee.poll();
       if (live.size) reports.poll();

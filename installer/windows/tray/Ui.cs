@@ -244,11 +244,11 @@ namespace BooBooHome.Tray
     internal sealed class Qr : Control
     {
         private readonly string[] rows;
-        public Qr(string[] rows)
+        public Qr(string[] rows, string says = "QR code for the phone address")
         {
             this.rows = rows;
             DoubleBuffered = true;
-            AccessibleName = "QR code for the phone address";
+            AccessibleName = says;
             Size = new Size(Theme.S(168), Theme.S(168));
         }
         protected override void OnPaint(PaintEventArgs e)

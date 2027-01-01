@@ -3,6 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { openStore } = require("./db");
 const { makeApp } = require("./app");
+const { makeAuth } = require("./auth");
+const { manageLogins } = require("./logins");
 const { today } = require("./util");
 const { version } = require("../package.json");
 
@@ -11,6 +13,16 @@ const port = Number(process.env.BOOBOOHOME_PORT || 8099);
 const screenPort = Number(process.env.BOOBOOHOME_SCREEN_PORT || 8098);
 
 const store = openStore(dataDir);
+
+/* `node src/main.js logins <job, as JSON in base64>`: the Logins page in the server's window. The answer is plain ASCII, so no
+   code page on the way can spoil a name. */
+if (process.argv[2] === "logins") {
+  const answer = manageLogins(store, makeAuth(store), port, JSON.parse(Buffer.from(process.argv[3] || "", "base64").toString("utf8")));
+  console.log(JSON.stringify(answer).replace(/[\u007f-\uffff]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`));
+  store.close();
+  process.exit(0);
+}
+
 const serving = !process.argv[2];
 const app = makeApp({ store, version, screenPort, requestDir: serving ? process.env.BOOBOOHOME_UPDATE_REQUEST : null, statusDir: serving ? process.env.BOOBOOHOME_UPDATE_STATUS : null, choicesDir: serving ? process.env.BOOBOOHOME_CHOICES : null });
 

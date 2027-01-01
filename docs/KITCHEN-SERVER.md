@@ -7,7 +7,7 @@ The program that runs on the Windows server and shows the family's calendar, pho
 1. Download `BooBooHomeSetup-<version>.exe` from [Releases](https://github.com/Willy-nz/BooBooHome/releases/latest) on the server and run it. Windows may say it doesn't know the publisher (the installer isn't signed): choose **More info**, then **Run anyway**.
 2. Keep "Make your login now" ticked. It asks for a name, username and password, then links your authenticator app. Save the ten backup codes.
 3. **Phones:** on the server, double-click the BooBooHome icon by the clock, open **Phones** and choose **Turn on phone access**. It uses the Tailscale that's already on the server and shows your address, such as `https://home-pc.tail1234.ts.net:8443`. Phones don't need Tailscale. Open the address on your phone, sign in, and add it to the home screen.
-4. **Someone else's phone:** in BooBooHome, More, then Logins, then make their link.
+4. **Someone else's phone:** on the server, open the BooBooHome window, then **Logins**, then **Add someone**, and scan the code with their phone. An admin can also do it from BooBooHome: More, then Logins.
 5. **The kitchen screen:** in BooBooHome, More, then Kitchen screen. Open the address it shows in the screen's web browser, and type the code from the screen into your phone.
 6. **Tohyee's calendar:** in Tohyee, Shared calendar, then Screens, make a "Look and change" key. In BooBooHome, More, then Tohyee calendar, paste it in.
    **Tohyee's reports:** make and share a report in Tohyee's Analytics as usual. In BooBooHome, More, then Tohyee reports, press Link, sign in to Tohyee once, and tick what to show. It needs a Tohyee that lets other apps read reports, with its https address on. Dollar amounts stay off the kitchen screen, and off logins that aren't admins, unless an admin turns them on.
@@ -22,7 +22,7 @@ The program that runs on the Windows server and shows the family's calendar, pho
 
 ## The window on the server
 
-BooBooHome starts with the computer. Its icon sits by the clock once someone signs in to Windows; double-click it for the window, made to match Tohyee's: Home (what needs attention, and phones, screen, backup and Tohyee at a glance), Phones, Kitchen screen, Updates, Backups and Settings. Closing the window leaves everything running. It needs no sign-in, so it only shows what's fine for anyone sitting at the server to see.
+BooBooHome starts with the computer. Its icon sits by the clock once someone signs in to Windows; double-click it for the window, made to match Tohyee's: Home (what needs attention, and phones, screen, backup and Tohyee at a glance), Phones, Kitchen screen, Updates, Backups, Logins and Settings. Closing the window leaves everything running. It needs no sign-in, so it only shows what's fine for anyone sitting at the server to see. Logins is the exception: Windows asks for an administrator's permission before it shows or changes them.
 
 ## Good to know
 
@@ -31,7 +31,7 @@ BooBooHome starts with the computer. Its icon sits by the clock once someone sig
 - **Give the server a fixed address** in the router (a DHCP reservation), or the screen loses it when the address changes.
 - **Updates come from this repository's releases.** The server checks each download is complete and matches the release, but it trusts whatever is released here. So anyone who got into the GitHub account could send it a bad update: keep two-step sign-in on for that account.
 - **If a set-up or update goes wrong,** the details are in `%ProgramData%\BooBooHome\setup-logs`.
-- **Locked out?** Backup codes work in place of the 6-digit code. Or, at the server, open the window from the icon by the clock, then Settings, then **I'm locked out**.
+- **Locked out?** Backup codes work in place of the 6-digit code. Or, at the server, open the window from the icon by the clock, then **Logins**, and press **Reset password and codes** beside the name.
 - **Data** is in `%ProgramData%\BooBooHome\data`, which only administrators and the service can open. The database is copied to `data\backups` every day and kept for 14 days. That copy is on the same disk and leaves out photos, so keep the originals, and copy the whole `data` folder somewhere else now and then. `secret.key` is part of it: without it the saved Tohyee key and the authenticator links can't be read.
 - **What leaves the house:** the town's position goes to Open-Meteo for the weather (rounded to about a kilometre), and the server asks GitHub every six hours whether there's a new version. A recipe link you paste is opened by the server, once. With Eufy cameras linked, the server signs in to Eufy, and Eufy and Google (which carries its alerts) see that, as they do with the Eufy app. Nothing else does. Phone traffic goes through Tailscale, encrypted to the server.
 

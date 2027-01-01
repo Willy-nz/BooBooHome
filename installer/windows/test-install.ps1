@@ -136,6 +136,16 @@ try {
   $r = Tool @('-Action', 'unlock', '-Username', 'tester')
   Assert ($r[0] -eq 'ok' -and $r[2] -match '#join=') 'Locked out gives a reset link'
   Check @('reset', $r[2], $state)
+
+  # The Logins page in the server's window.
+  function Logins($Job) { $r = Tool @('-Action', 'logins', '-Job', (Encode (ConvertTo-Json $Job -Compress))); Assert ($r[0] -eq 'ok') "logins: $($Job.do)"; return $r[1] | ConvertFrom-Json }
+  $l = Logins @{ do = 'list' }
+  Assert (@($l.users).Count -eq 1 -and $l.users[0].username -eq 'tester' -and -not $l.link) 'the window lists the logins'
+  $l = Logins @{ do = 'add'; name = "Zo$([char]0xEB) O'Neil"; role = 'member' }
+  Assert ($l.link.link -match '#join=' -and $l.link.for -eq "Zo$([char]0xEB) O'Neil") 'it makes a link for someone new, whatever their name has in it'
+  $l = Logins @{ do = 'remove'; id = $l.users[0].id }
+  Assert ($l.error -match 'only admin' -and @($l.users).Count -eq 1) 'it keeps the only admin'
+  Check @('again', $state)
   Assert ((Get-ChildItem (Join-Path $data 'backups\booboohome-*.db')).Count -gt 0) 'a backup has been made'
 
   # The real button, the real scheduled task and a real download from GitHub: the installed copy is told it's an old version,

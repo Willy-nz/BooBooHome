@@ -18,10 +18,13 @@ namespace BooBooHome.Tray
         private string name = "Home", drawn = "", busy;
         private ServerInfo info;
         private bool known;
+        private LoginList logins; // only while the Logins page is open
+        private int loginsRead;
         /// <summary>Runs one of the jobs that need an administrator, then calls back.</summary>
         public Action<string, Action> Tool = delegate { };
         public Action<string, string, Action> PickFolder = delegate { };
-        public Action Unlock = delegate { };
+        /// <summary>A job on the logins: what to do, who gets the answer, and what to do when it's over either way.</summary>
+        public Action<string, Action<string>, Action> LoginTool = delegate { };
         public Action Refreshed = delegate { };
         public bool ReallyClose;
 
@@ -35,13 +38,13 @@ namespace BooBooHome.Tray
             Font = Theme.Font(9.5f);
             AutoScaleMode = AutoScaleMode.None;
             ClientSize = new Size(Theme.S(980), Theme.S(660));
-            MinimumSize = new Size(Theme.S(640), Theme.S(560));
+            MinimumSize = new Size(Theme.S(640), Theme.S(610));
             StartPosition = FormStartPosition.CenterScreen;
             Controls.Add(host);
             Controls.Add(side);
             side.Paint += PaintBrand;
             var y = Theme.S(80);
-            foreach (var item in new[] { "Home|\uE80F|", "Phones|\uE8EA|CONNECT", "Kitchen screen|\uE7F4|", "Photos|\uEB9F|", "Updates|\uE72C|KEEP SAFE", "Backups|\uE74E|", "Settings|\uE713|SERVER" })
+            foreach (var item in new[] { "Home|\uE80F|", "Phones|\uE8EA|CONNECT", "Kitchen screen|\uE7F4|", "Photos|\uEB9F|", "Updates|\uE72C|KEEP SAFE", "Backups|\uE74E|", "Logins|\uE77B|SERVER", "Settings|\uE713|" })
             {
                 var parts = item.Split('|');
                 if (parts[2].Length > 0)
@@ -62,6 +65,8 @@ namespace BooBooHome.Tray
             {
                 if (ReallyClose || e.CloseReason != CloseReason.UserClosing) return;
                 e.Cancel = true;
+                logins = null;
+                loginsRead++;
                 Hide();
                 Program.StillHere();
             };
@@ -93,6 +98,7 @@ namespace BooBooHome.Tray
 
         public void Go(string to)
         {
+            if (to != "Logins") logins = null;
             name = to;
             foreach (var item in nav) item.Value.Chosen = item.Key == to;
             drawn = "";
@@ -113,7 +119,7 @@ namespace BooBooHome.Tray
         private void Draw()
         {
             nav["Updates"].Badge = info != null && info.UpdateReady;
-            var state = name + busy + known + (info == null ? "" : info.Raw) + DateTime.Now.ToString("yyyyMMddHH") + DateTime.Now.Minute / 5;
+            var state = name + busy + known + loginsRead + (info == null ? "" : info.Raw) + DateTime.Now.ToString("yyyyMMddHH") + DateTime.Now.Minute / 5;
             if (state == drawn) return;
             drawn = state;
             var focus = page == null || page.ContainsFocus ? ActiveControl as Push : null;
@@ -195,12 +201,12 @@ namespace BooBooHome.Tray
                 else if (done != null) Program.Say(done, false);
             });
         }
-        private Push Copy(string text)
+        private Push Copy(string text, string label = "Copy address")
         {
-            return new Push("Copy address", Look.Main, delegate
+            return new Push(label, Look.Main, delegate
             {
                 try { Clipboard.SetText(text); }
-                catch (System.Runtime.InteropServices.ExternalException) { Program.Say("Couldn't copy it. The address is " + text, true); }
+                catch (System.Runtime.InteropServices.ExternalException) { Program.Say("Couldn't copy it. It is: " + text, true); }
             });
         }
 
@@ -219,6 +225,7 @@ namespace BooBooHome.Tray
                 case "Photos": return Photos();
                 case "Updates": return Updates();
                 case "Backups": return Backups();
+                case "Logins": return Logins();
                 case "Settings": return Settings();
                 default: return Home();
             }
@@ -267,7 +274,7 @@ namespace BooBooHome.Tray
             {
                 Title("Phones"), Soft("Use BooBooHome from your phones, at home or away."),
                 new CardBox(info.Qr == null ? (Control)details : new Beside(details, new Qr(info.Qr)) { BackColor = Theme.Card }),
-                new CardBox(Head("Adding someone"), Say("In BooBooHome, open More, then Logins, and make their link. It works once, so only give it to them.")),
+                new CardBox(Head("Adding someone"), Say("Make a link for their phone. It works once, so only give it to them."), new Row(new Push("Go to Logins", Look.Plain, delegate { Go("Logins"); }))),
             };
         }
 
@@ -345,6 +352,63 @@ namespace BooBooHome.Tray
             };
         }
 
+        /// <summary>What the tool said about the logins.</summary>
+        public void ShowLogins(string json)
+        {
+            var now = Server.ReadLogins(json);
+            if (name == "Logins" && Visible) logins = now;
+            loginsRead++;
+            Draw();
+            if (now.Error != null) Program.Say(now.Error, true);
+        }
+        /// <summary>key says which button is working, as several have the same words on them.</summary>
+        private Push LoginJob(string label, Look look, string key, Func<string> ask)
+        {
+            return new Push(busy == key ? "Working..." : label, look, delegate
+            {
+                var job = ask();
+                if (job == null) return;
+                busy = key;
+                Draw();
+                LoginTool(job, ShowLogins, delegate { busy = null; Draw(); Refreshed(); });
+            }) { Enabled = busy == null };
+        }
+        private Control[] Logins()
+        {
+            var about = Soft("Who can sign in to BooBooHome. Windows asks for your permission each time, so only someone who runs this computer can see or change them.");
+            if (info.SetupNeeded) return new Control[] { Title("Logins"), about, new CardBox(Head("There are no logins yet"), Soft("Have your phone's authenticator app ready."), new Row(ToolJob("Set up BooBooHome", Look.Main, "setup"))) };
+            if (logins == null) return new Control[] { Title("Logins"), about, new CardBox(Head("See who has a login"), Say("Then you can add someone, reset a lost password or phone, or remove a login."), new Row(LoginJob("Show logins", Look.Main, "logins", delegate { return Server.LoginJob("list", 0, null, null); }))) };
+            var all = new List<Control> { Title("Logins"), about };
+            if (logins.Link != null)
+            {
+                var until = logins.LinkHours >= 48 ? logins.LinkHours / 24 + " days" : logins.LinkHours + " hours";
+                var words = new Stack(0, 10, new Words("LINK FOR " + logins.LinkFor.ToUpper(), 7.8f, Theme.Quiet), Head(logins.LinkQr == null ? "Open it on this computer" : "Scan this with their phone's camera"),
+                    Soft("It opens a page to pick a password and link an authenticator app. It works once, for " + until + ", so only give it to " + logins.LinkFor + "."),
+                    logins.LinkQr == null ? new Words("Phone access is off, so this link only opens here. To use their phone, turn on phone access first, then make a new link.", 9.5f, Theme.Warn) : null,
+                    new Row(Copy(logins.Link, "Copy the link"), new Push("Open it here", Look.Plain, delegate { Program.Open(logins.Link); }))) { BackColor = Theme.Card };
+                all.Add(new CardBox(logins.LinkQr == null ? (Control)words : new Beside(words, new Qr(logins.LinkQr, "QR code for " + logins.LinkFor + "'s link")) { BackColor = Theme.Card }));
+            }
+            foreach (var each in logins.Users)
+            {
+                var user = each;
+                var seen = user.SeenAt == DateTime.MinValue ? "Not signed in anywhere" : "Last used " + Ago(user.SeenAt);
+                all.Add(new CardBox(Head(user.Name), Soft("Username: " + user.Username + "  ·  " + (user.Admin ? "Everything, including settings" : "Calendar and photos") + "  ·  " + seen),
+                    new Row(LoginJob("Reset password and codes", Look.Plain, "reset" + user.Id, delegate
+                    {
+                        return Program.Sure("Make a reset link for " + user.Name + "?\r\n\r\nWhen it's used, they pick a new password and link their authenticator app again, and their other devices are signed out. Until then nothing changes.") ? Server.LoginJob("reset", user.Id, null, null) : null;
+                    }), LoginJob("Remove", Look.Danger, "remove" + user.Id, delegate
+                    {
+                        return Program.Sure("Remove " + user.Name + "'s login?\r\n\r\nThey're signed out everywhere and can't sign in again. Calendar events and photos stay. This can't be undone.") ? Server.LoginJob("remove", user.Id, null, null) : null;
+                    }))));
+            }
+            all.Add(new CardBox(Head("Add someone"), Say("You make a link, and they choose their own username and password."), new Row(LoginJob("Add someone", Look.Main, "add", delegate
+            {
+                var who = Program.AskNewLogin(this);
+                return who == null ? null : Server.LoginJob("add", 0, who[0], who[1]);
+            }))));
+            return all.ToArray();
+        }
+
         private Control[] Settings()
         {
             var start = new CheckBox { Text = "Show the icon by the clock when I sign in to Windows", Checked = Program.IconAtSignIn, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Card, Font = Theme.Font(9.5f), Cursor = Cursors.Hand };
@@ -353,7 +417,7 @@ namespace BooBooHome.Tray
             {
                 Title("Settings"),
                 new CardBox(Head("Starting up"), start, Soft("BooBooHome itself always starts with the computer, before anyone signs in.")),
-                new CardBox(Head("Locked out?"), Say("If someone has lost their password or phone, this gives them a page to pick a new password."), new Row(new Push("I'm locked out", Look.Plain, delegate { Unlock(); }))),
+                new CardBox(Head("Locked out?"), Say("If someone has lost their password or phone, press Reset beside their name in Logins."), new Row(new Push("Go to Logins", Look.Plain, delegate { Go("Logins"); }))),
                 new CardBox(Head("Something not right?"), Say("Restarting takes a few seconds and doesn't lose anything."), new Row(ToolJob("Restart BooBooHome", Look.Plain, "restart"))),
             };
         }
