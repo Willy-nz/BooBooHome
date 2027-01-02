@@ -628,7 +628,9 @@
   }
   function cover(src, cls) {
     const box = h("div", { class: "cover " + (cls || "") });
-    if (src) box.appendChild(h("img", { src: src, alt: "", loading: "lazy", onerror: function (e) { e.target.style.display = "none"; } }));
+    // Music with no picture of its own gets the speaker. Films and shows (posters) don't: they get their icon.
+    const spare = /poster/.test(cls || "") && !/album/.test(cls) ? null : "/art/music.webp";
+    if (src || spare) box.appendChild(h("img", { src: src || spare, alt: "", loading: "lazy", onerror: function (e) { if (spare && e.target.getAttribute("src") !== spare) e.target.src = spare; else e.target.style.display = "none"; } }));
     return box;
   }
   function playKeys(g, small) {
@@ -1005,7 +1007,11 @@
   function heatBody() {
     const now = T.now;
     if (!now) return h("p", { class: "q" }, T.problem || "Asking the hub…");
+    const hero = h("div", { class: "art-banner" },
+      h("img", { src: "/art/heatpump.webp", alt: "", loading: "lazy" }),
+      h("div", { class: "art-cap" }, h("span", { class: "t" }, "Comfort & climate"), now.outside !== null ? h("span", { class: "small" }, now.outside + "° outside" + (S.state.household.place ? " in " + S.state.household.place : "")) : null));
     return h("div", { class: "heat" },
+      hero,
       T.problem || now.problem ? h("p", { class: "warn" }, T.problem || now.problem) : null,
       now.pumps.length ? now.pumps.map(function (p) { return pumpCard(p, now); }) : h("section", { class: "card" }, h("p", {}, now.problem ? "Nothing to show yet." : "Add your heat pump to the hub in the Tapo app, as an air conditioner. Then it shows here.")),
       h("p", { class: "small q" }, "The hub can't hear back from a heat pump, so this shows what it was last told. The heat pump's own remote still works."));
@@ -1460,7 +1466,8 @@
       return wcard(head, null, [bigger("What's for dinner?", 1.5), h("div", { class: "chips" }, ideas.map(function (x) { return button("chip", x.name, doing(function () { return change("POST", "/api/plan", { date: d, slot: "dinner", meal: x.id }); })); }), button("chip tint", ideas.length ? "Something else" : "Pick a meal", function () { pickMeal(d, "dinner"); }))]);
     }
     const ahead = m && m.ahead.length ? "Can be made ahead: " + m.ahead[0] : "";
-    return h("section", { class: "card wcard dinnercard" + (m && m.picture ? " haspic" : "") }, mealPhoto(m), h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q mins" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
+    const pic = mealPhoto(m) || h("img", { src: "/art/dinner.webp", alt: "", loading: "lazy", draggable: "false" });
+    return h("section", { class: "card wcard dinnercard haspic" }, pic, h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q mins" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
       h("div", { class: "row" }, m ? button("btn2", "Recipe", function () { mealSheet(m); }) : null, button("btn2", "Too tired?", function () { tiredSheet(d); }))));
   }
   function minutesWords(n) { return n < 60 ? n + " minutes" : Math.floor(n / 60) + (n < 120 ? " hour" : " hours") + (n % 60 ? " " + n % 60 + " min" : ""); }
@@ -1688,7 +1695,9 @@
     const got = S.home.groceries.filter(function (g) { return g.done; });
     const aisles = [];
     left.forEach(function (g) { if (!aisles.length || aisles[aisles.length - 1].name !== g.aisle) aisles.push({ name: g.aisle, items: [] }); aisles[aisles.length - 1].items.push(g); });
-    return [left.length ? null : h("p", { class: "q" }, "Nothing to get."), left.length ? boxed(aisles.map(function (a) { return [h("h3", { class: "small q lhead" }, a.name), a.items.map(groceryRow)]; })) : null,
+    // On the kitchen screen the list needs the room, so the picture is only there when the list is empty.
+    const banner = atScreen() && S.home.groceries.length ? null : h("div", { class: "art-banner slim-art" }, h("img", { src: "/art/groceries.webp", alt: "", loading: "lazy" }));
+    return [banner, left.length ? null : h("p", { class: "q" }, "Nothing to get."), left.length ? boxed(aisles.map(function (a) { return [h("h3", { class: "small q lhead" }, a.name), a.items.map(groceryRow)]; })) : null,
       got.length ? [h("h3", { class: "small q lhead" }, "Got"), boxed(got.map(groceryRow)), h("div", { class: "chips" }, button("chip tint", "Put it in the fridge", doing(async function () { const r = await change("POST", "/api/stock/put-away", {}); toast(r.added ? plural(r.added, "thing") + " put away." : "None of that is food."); })), button("chip tint", "Clear what's got", doing(function () { return change("POST", "/api/groceries/clear", {}); })))] : null];
   }
   function houseList() { const l = openTodos("house"); return l.length ? boxed(l.map(dueRow)) : h("p", { class: "q" }, "Bins, bills, the car rego, gardening. Each one shows here, soonest first."); }
