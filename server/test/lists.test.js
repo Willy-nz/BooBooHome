@@ -7,7 +7,7 @@ const { start } = require("./helpers");
 const { addDays, today } = require("../src/util");
 const { readItem, nextDue, aisleOf } = require("../src/lists");
 const { readRecipe, isPrivate } = require("../src/meals");
-const { FRAME_LAYOUT, PHONE_LAYOUT } = require("../src/layout");
+const { addServerOnce, FRAME_LAYOUT, PHONE_LAYOUT } = require("../src/layout");
 
 const beach = fs.readFileSync(path.join(__dirname, "pictures", "beach.jpg"));
 const PAGE = `<html><head><meta property="og:title" content="Not this one"><script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebPage"},{"@type":["Recipe"],"name":"Mum&#39;s mince &amp; cheese pie","image":[{"url":"/pie.jpg"}],"totalTime":"PT1H15M","recipeIngredient":["500g mince","1 onion, chopped"],"recipeInstructions":[{"@type":"HowToSection","itemListElement":[{"@type":"HowToStep","text":"Brown the <b>mince</b>."},{"@type":"HowToStep","text":"Bake."}]}]}]}</script></head></html>`;
@@ -124,6 +124,16 @@ test("a recipe is read from its page, and only from the public internet", async 
   const { b: c } = await real.parent();
   for (const link of ["https://localhost/x", "https://192.168.1.1/", "https://[::1]/", "file:///etc/passwd", "https://example.com:8099/"]) assert.ok((await c.post("/api/meals/link", { link })).status >= 400, link);
   assert.equal((await home(c)).meals.length, 0);
+});
+
+test("a kitchen screen that was already arranged gets the server line once", () => {
+  const all = { home_layout_screen_1: [{ w: "week", size: 6 }], home_layout_user_1: [{ w: "todo", size: 6 }] };
+  const store = { all: () => [{ key: "home_layout_screen_1" }], setting: (k) => all[k] || null, setSetting: (k, v) => (all[k] = v) };
+  addServerOnce(store);
+  assert.deepEqual(all.home_layout_screen_1.map((x) => x.w), ["week", "server"]);
+  all.home_layout_screen_1 = [{ w: "week", size: 6 }];
+  addServerOnce(store);
+  assert.equal(all.home_layout_screen_1.length, 1, "taken off, it stays off");
 });
 
 test("Home's arrangement is kept, checked, and the kitchen screen can use it all", async (t) => {

@@ -236,6 +236,9 @@ label.f>span{display:block;margin-bottom:.3rem}
 .msrc{display:flex}.msrc>button{flex:1 1 0;min-width:0;min-height:3.5rem;padding:.4rem .5rem;border-radius:1rem;background:var(--soft);text-align:center;border-bottom:.28rem solid transparent}.msrc>*+*{margin-left:.5rem}
 .msrc .m-spotify{border-color:#1E9E50}.msrc .m-radio{border-color:#C6303E}.msrc .m-plex{border-color:#D9960F}.msrc .small{opacity:.8}
 .msrc>button[aria-pressed=true]{background:var(--dark);color:var(--on)}
+.slim .msrc{flex:1;min-width:0;margin-left:1rem}.slim .msrc>button{min-height:2.5rem;padding:.2rem .5rem;border-bottom-width:.2rem}.slim .msrc .small{display:none}
+.sline>.grow{display:flex;align-items:center;overflow:hidden}.sline .t+*{margin-left:.6rem}.sname{font-weight:600;margin-right:1.3rem;white-space:nowrap}.sline .light{margin-right:.45rem}
+.smeter{flex:1 1 0;min-width:0;display:flex;align-items:center;margin-left:.5rem}.smeter .small{white-space:nowrap}.smeter .bar{flex:1;min-width:0;margin:0 .6rem}
 .mfrom{padding:.8rem}.mfrom>*+*{margin-top:.7rem}
 .mrows{display:grid;grid-template-columns:minmax(0,1fr);grid-gap:.5rem}.kitchen .mrows{grid-template-columns:repeat(2,minmax(0,1fr))}
 .mrows .row{min-width:0;padding:.35rem;border-radius:1rem;background:var(--sunken)}

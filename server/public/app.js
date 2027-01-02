@@ -1009,13 +1009,27 @@
       wrong.length ? wrong.map(function (w) { return h("p", {}, h("b", {}, w)); }) : h("p", {}, serverWord().replace(/^./, function (x) { return x.toUpperCase(); })),
       c ? h("p", { class: "small q" }, (c.cpu === null ? "" : "CPU " + c.cpu + "%, ") + "RAM " + Math.round(c.memory.used / c.memory.total * 100) + "%") : null, more("See the server", function () { go("server"); })]);
   }
+  /** The server in one line, for the kitchen screen's Home: what's running, what's streaming, and how busy the computer is. */
+  function serverLine() {
+    const m = V.now;
+    const wrong = serverWrong();
+    const meter = function (name, value) { return value === null ? null : h("span", { class: "smeter" }, h("span", { class: "small" }, name + " ", h("b", {}, Math.round(value) + "%")), bar(value, name)); };
+    const plex = m && m.services.filter(function (s) { return s.id === "plex"; })[0];
+    const streams = plex && plex.streams ? plex.streams.length : 0;
+    return h("section", { class: "card slim row own sline" + (wrong.length ? " alert" : ""), id: "sline" }, button("grow", !m || wrong.length || V.problem
+      ? [h("i", { class: "light " + (wrong.length ? "down" : serverLight()) }), h("span", { class: "t" }, "Server"), wrong.length ? h("b", {}, " " + wrong.join(". ")) : h("span", { class: "q" }, " " + serverWord())]
+      : [m.services.map(function (s) { return h("span", { class: "sname" }, h("i", { class: "light " + (s.state === "up" ? "up" : "unsure") }), s.name.replace("Tohyee ERP", "Tohyee"), s.id === "plex" && streams ? h("span", { class: "q small" }, " " + streams + " streaming") : s.state !== "up" ? h("span", { class: "q small" }, " off") : null); }),
+        meter("CPU", m.computer.cpu), meter("RAM", m.computer.memory.used / m.computer.memory.total * 100)], function () { go("server"); }, { "aria-label": "Server, " + (wrong.join(". ") || serverWord()) }));
+  }
   /** When it's on Home, a look every minute, and Home is only drawn again when something has changed for better or worse. */
   async function watchServer() {
     if (V.busy) return;
     const was = JSON.stringify([Boolean(V.now), V.problem, serverWrong()]);
     await loadMonitor();
     V.hot = V.now && V.now.computer.cpu >= 90 ? (V.hot || 0) + 1 : 0;
-    if (S.page === "home" && !over.firstChild && !dragging && JSON.stringify([Boolean(V.now), V.problem, serverWrong()]) !== was) draw();
+    if (S.page === "home" && !over.firstChild && !dragging && JSON.stringify([Boolean(V.now), V.problem, serverWrong()]) !== was) return draw();
+    const line = document.getElementById("sline");
+    if (line) line.parentNode.replaceChild(serverLine(), line);
   }
   setInterval(function () { if (S.page === "home" && S.home && !H.edit && !document.hidden && Date.now() - V.at > 60000 && homeWidgets().some(function (x) { return x.w === "server"; })) watchServer(); }, 1000);
 
@@ -1269,7 +1283,7 @@
     if (w === "server") return mayMonitor();
     return true;
   }
-  /** Music is on Home only while something plays, and for two minutes after, so a pause can be undone. */
+  /** Music is on Home only while something plays (on the kitchen screen it's one line otherwise), and for two minutes after, so a pause can be undone. */
   function musicShows() {
     if ((M.now || []).some(function (g) { return g.playing; })) { M.heard = Date.now(); return true; }
     const left = 120000 - (Date.now() - (M.heard || 0));
@@ -1278,7 +1292,7 @@
     M.gone = setTimeout(function () { if (S.page === "home" && !over.firstChild) draw(); }, left + 50);
     return true;
   }
-  function homeWidgets() { return (S.home ? S.home.layout : []).filter(function (x) { return widgetReady(x.w) && (x.w !== "music" || H.edit || musicShows()); }); }
+  function homeWidgets() { return (S.home ? S.home.layout : []).filter(function (x) { return widgetReady(x.w) && (x.w !== "music" || H.edit || atScreen() || musicShows()); }); }
   /** Puts widgets in rows that always fill the width, so there's never a gap. */
   function homeRows(list, all, across, sizeOf, cls) {
     const rows = [];
@@ -1303,10 +1317,8 @@
     if (w === "fridge" && !useFirst().length) return line("Use soon", "fridge", null, plus("Put something in the fridge", function () { stockAddSheet(); }));
     if (w === "house" && !openTodos("house").length) return line("Around the house", "lists", "house", plus("Add something that's due", function () { todoSheet(null, { kind: "house" }); }));
     if (w === "habits" && !S.home.habits.length) return line("Habits", "lists", "habits", plus("Add a habit", function () { habitSheet(null); }));
-    if (w === "server") {
-      const wrong = serverWrong();
-      return h("section", { class: "card slim row" + (wrong.length ? " alert" : "") }, button("grow", [h("i", { class: "light " + (wrong.length ? "down" : serverLight()) }), h("span", { class: "t" }, "Server"), wrong.length ? h("b", {}, " " + wrong.join(". ")) : h("span", { class: "q" }, " " + serverWord())], function () { go("server"); }));
-    }
+    if (w === "server") return serverLine();
+    if (w === "music" && !musicShows()) return h("section", { class: "card slim row own" }, h("span", { class: "t" }, "Music"), sourceKeys(openSource));
     const d = dinnerDay();
     if (w === "dinner" && !planned(d, "dinner")) return h("section", { class: "card slim row" }, h("span", { class: "t grow" }, "Dinner"), button("btn2", "Pick", function () { pickMeal(d, "dinner"); }));
     return null;
@@ -1328,8 +1340,11 @@
     }
     // Something wrong gets a line to itself, first.
     const lines = slim.filter(function (n) { return n.classList.contains("alert"); }).map(function (n) { slim.splice(slim.indexOf(n), 1); return h("div", { class: "hrow slims" }, n); });
+    const own = slim.filter(function (n) { return n.classList.contains("own"); });
+    own.forEach(function (n) { slim.splice(slim.indexOf(n), 1); });
     const most = slim.length === 4 ? (window.innerWidth > window.innerHeight ? 2 : 4) : 3;
     while (slim.length) lines.push(h("div", { class: "hrow slims" }, slim.splice(0, most)));
+    own.forEach(function (n) { lines.push(h("div", { class: "hrow slims" }, n)); });
     const box = homeRows(first, all, 6, sizeOf);
     lines.forEach(function (l) { box.appendChild(l); });
     [].slice.call(homeRows(rest, all, 6, sizeOf).childNodes).forEach(function (n) { box.appendChild(n); });
@@ -1343,7 +1358,7 @@
     const wide = atScreen() && window.innerWidth > window.innerHeight;
     const own = function (x) { return x.w === "weather" ? 6 : x.size; };
     const house = all.filter(function (x) { return x.w === "weather"; });
-    const under = wide && house.length ? all.filter(function (x) { return UNDER_HOUSE.indexOf(x.w) >= 0; }).sort(function (a, b) { return UNDER_HOUSE.indexOf(a.w) - UNDER_HOUSE.indexOf(b.w); }).slice(0, 2) : [];
+    const under = wide && house.length ? all.filter(function (x) { return UNDER_HOUSE.indexOf(x.w) >= 0 && (x.w !== "music" || H.edit || musicShows()); }).sort(function (a, b) { return UNDER_HOUSE.indexOf(a.w) - UNDER_HOUSE.indexOf(b.w); }).slice(0, 2) : [];
     // A crowded screen goes without a photo first (and, on a wide one, dinner, which is in the week as well), then whichever of these didn't fit under the house.
     const list = all.filter(function (x) { return under.indexOf(x) >= 0 || H.edit || !atScreen() || ((H.trim < 3 || (x.w !== "photo" && !(under.length && UNDER_HOUSE.indexOf(x.w) >= 0))) && !(wide && H.trim > 0 && (x.w === "dinner" || (x.w === "photo" && under.length)))); });
     if (!wide || !house.length) return h("div", { class: "hhome" + (H.edit ? " editing" : "") }, homeStack(list, all, own), H.edit ? homeTray() : null);

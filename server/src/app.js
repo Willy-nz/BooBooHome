@@ -26,7 +26,7 @@ const { makeCameras } = require("./cameras");
 const { makeHeat } = require("./heat");
 const { makeLists } = require("./lists");
 const { makeMeals } = require("./meals");
-const { readLayout, FRAME_LAYOUT, PHONE_LAYOUT } = require("./layout");
+const { addServerOnce, readLayout, FRAME_LAYOUT, PHONE_LAYOUT } = require("./layout");
 
 const THEMES = ["lilac", "mist", "sage", "plum", "oat", "night"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".webp": "image/webp", ".woff2": "font/woff2", ".webmanifest": "application/manifest+json", ".txt": "text/plain; charset=utf-8", ".mp4": "video/mp4" };
@@ -59,6 +59,7 @@ function homeAddresses() {
  */
 function makeApp({ store, version, fetch = globalThis.fetch, screenPort = 8098, requestDir = null, statusDir = null, choicesDir = null, sonosOptions, findHubs, fetchPage, cameraOptions }) {
   const auth = makeAuth(store);
+  addServerOnce(store);
   const startedAt = Date.now();
   const live = new Set();
   const tell = (what) => {
