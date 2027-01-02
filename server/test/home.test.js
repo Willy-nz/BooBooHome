@@ -90,6 +90,8 @@ test("the pages keep to what an older photo frame's browser understands", () => 
   // Seen on the real frame: its browser squeezed what's in a flex button, and a filter dimmed the cards but not the page behind them.
   assert.match(css, /\nbutton\{[^}]*align-items:stretch/);
   assert.doesNotMatch(css, /\.kitchen(\.is-dim)?\{[^}]*filter/);
+  // Every kitchen page keeps its dimming when it's drawn again in the night; the photos page once didn't.
+  assert.equal((js.match(/class: "kitchen"/g) || []).length, (js.match(/class: "kitchen" \+.*S\.dim \? " is-dim"/g) || []).length);
 });
 
 test("data from the first release opens, with a copy kept from before the change", (t) => {

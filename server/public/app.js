@@ -13,6 +13,7 @@
   const S = { state: null, page: "", start: "", month: "", calView: "month", calOnly: "", events: {}, near: null, week: null, monthData: null, weather: null, photos: [], skew: 0, offline: false, sub: null, dim: false };
   const DIM_AFTER = 30000;
   const NIGHT = [23, 6]; // the kitchen screen dims from 11 pm to 6 am
+  const DEEP = [0, 6]; // and from midnight it's nearly black, in the night colours, which it keeps when it's touched
 
   /* ---- Small helpers ---- */
   function h(tag, props) {
@@ -255,8 +256,11 @@
   document.addEventListener("visibilitychange", function () { if (!document.hidden && S.state) load(); });
   window.addEventListener("hashchange", function () { if (/^#join=/.test(location.hash)) location.reload(); });
 
+  function deepNight() { const hour = now().getHours(); return hour >= DEEP[0] && hour < DEEP[1]; }
   function paint(theme) {
-    document.body.className = theme;
+    const late = atScreen() && deepNight();
+    if (late) theme = "night";
+    document.body.className = theme + (late ? " deep" : "");
     const meta = document.querySelector("meta[name=theme-color]");
     meta.setAttribute("content", getComputedStyle(document.body).getPropertyValue("--bg").trim());
   }
@@ -1007,13 +1011,13 @@
   function heatBody() {
     const now = T.now;
     if (!now) return h("p", { class: "q" }, T.problem || "Asking the hub…");
-    const hero = h("div", { class: "art-banner" },
+    const hero = h("div", { class: "art-banner" + (atScreen() ? " slim-art" : "") },
       h("img", { src: "/art/heatpump.webp", alt: "", loading: "lazy" }),
       h("div", { class: "art-cap" }, h("span", { class: "t" }, "Comfort & climate"), now.outside !== null ? h("span", { class: "small" }, now.outside + "° outside" + (S.state.household.place ? " in " + S.state.household.place : "")) : null));
     return h("div", { class: "heat" },
       hero,
       T.problem || now.problem ? h("p", { class: "warn" }, T.problem || now.problem) : null,
-      now.pumps.length ? now.pumps.map(function (p) { return pumpCard(p, now); }) : h("section", { class: "card" }, h("p", {}, now.problem ? "Nothing to show yet." : "Add your heat pump to the hub in the Tapo app, as an air conditioner. Then it shows here.")),
+      now.pumps.length ? h("div", { class: "pumps" }, now.pumps.map(function (p) { return pumpCard(p, now); })) : h("section", { class: "card" }, h("p", {}, now.problem ? "Nothing to show yet." : "Add your heat pump to the hub in the Tapo app, as an air conditioner. Then it shows here.")),
       h("p", { class: "small q" }, "The hub can't hear back from a heat pump, so this shows what it was last told. The heat pump's own remote still works."));
   }
   function pumpCard(p, now) {
@@ -1466,8 +1470,8 @@
       return wcard(head, null, [bigger("What's for dinner?", 1.5), h("div", { class: "chips" }, ideas.map(function (x) { return button("chip", x.name, doing(function () { return change("POST", "/api/plan", { date: d, slot: "dinner", meal: x.id }); })); }), button("chip tint", ideas.length ? "Something else" : "Pick a meal", function () { pickMeal(d, "dinner"); }))]);
     }
     const ahead = m && m.ahead.length ? "Can be made ahead: " + m.ahead[0] : "";
-    const pic = mealPhoto(m) || h("img", { src: "/art/dinner.webp", alt: "", loading: "lazy", draggable: "false" });
-    return h("section", { class: "card wcard dinnercard haspic" }, pic, h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q mins" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
+    const pic = mealPhoto(m);
+    return h("section", { class: "card wcard dinnercard" + (pic ? " haspic" : "") }, pic, h("div", { class: "col" }, h("div", { class: "row" }, head), bigger(mealName(p), 1.7), m && m.minutes ? h("p", { class: "q mins" }, minutesWords(m.minutes)) : null, ahead && size !== 2 ? h("p", { class: "small q one" }, ahead) : null,
       h("div", { class: "row" }, m ? button("btn2", "Recipe", function () { mealSheet(m); }) : null, button("btn2", "Too tired?", function () { tiredSheet(d); }))));
   }
   function minutesWords(n) { return n < 60 ? n + " minutes" : Math.floor(n / 60) + (n < 120 ? " hour" : " hours") + (n % 60 ? " " + n % 60 + " min" : ""); }
@@ -2199,7 +2203,7 @@
       open.addEventListener("touchstart", function (t) { y0 = t.touches[0]; }, { passive: true });
       open.addEventListener("touchend", function (t) { const y = t.changedTouches[0]; if (y0 && Math.abs(y.clientX - y0.clientX) + Math.abs(y.clientY - y0.clientY) > 60) go("home"); });
       if (first) showPhoto(open, first);
-      return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") }, open,
+      return h("div", { class: "kitchen" + (wide ? " wide-screen" : "") + (S.dim ? " is-dim" : "") }, open,
         h("div", { class: "showcards" },
           h("div", { class: "card" }, h("p", { class: "t big", id: "clock" }, clockTime(now())), h("p", {}, sayDate(today()) + (w ? ", " + w.now.temp + "°" : ""))),
           pack ? h("div", { class: "card col" }, h("p", { class: "q" }, later ? "Pack for tomorrow" : "Clothes for today"), bigger(pack.wear, 1.4), pack.extra ? h("p", {}, "Plus " + pack.extra) : null) : null,
@@ -3957,6 +3961,7 @@
     if (atScreen() && S.state.screen && !dragging) {
       const quiet = Date.now() - lastTouch;
       const hour = now().getHours();
+      if (document.body.classList.contains("deep") !== deepNight()) paint(S.state.screen.theme);
       const night = hour >= NIGHT[0] || hour < NIGHT[1];
       if (!night) setDim(false);
       else if (!over.firstChild && quiet > DIM_AFTER) setDim(true);

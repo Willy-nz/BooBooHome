@@ -95,6 +95,7 @@ label.f>span{display:block;margin-bottom:.3rem}
 .kitchen::after{content:"";position:fixed;top:0;left:0;right:0;bottom:0;background:var(--dim);opacity:0;pointer-events:none;z-index:15;transition:opacity .25s ease}
 /* One even shade over everything, page and cards alike: a filter here misses the page behind the cards, which turns them darker than it. */
 .kitchen.is-dim::after{opacity:1;transition:opacity 1.4s ease}
+.deep .kitchen::after{background:rgba(0,0,0,.8)}
 .dim-pill{font-size:.82rem;color:var(--quiet);padding:.25rem .7rem;border-radius:99px;background:var(--soft)}
 
 /* Sheets */
@@ -188,6 +189,7 @@ label.f>span{display:block;margin-bottom:.3rem}
 .art-banner{position:relative;overflow:hidden;border-radius:1.25rem;height:11.5rem;background:var(--soft);box-shadow:var(--elev);flex:none}
 .art-banner.slim-art{height:7.5rem;margin-bottom:.6rem;border-radius:1rem}
 .art-banner img{display:block;width:100%;height:100%;object-fit:cover}.heat .art-banner img{object-position:50% 4%}
+.pumps>*+*{margin-top:.8rem}.wide-screen .pumps{display:flex;align-items:flex-start}.wide-screen .pumps>*{flex:1 1 0}.wide-screen .pumps>*+*{margin:0 0 0 .8rem}
 .art-cap{position:absolute;left:0;right:0;bottom:0;padding:1.6rem 1.1rem .8rem;background:linear-gradient(rgba(16,14,30,0),rgba(16,14,30,.72));color:#fff;display:flex;align-items:baseline;justify-content:space-between;text-shadow:0 1px 6px rgba(0,0,0,.5)}
 .art-cap .t{font-size:1.35rem}
 .phone .art-banner{height:9.5rem}.phone .art-banner.slim-art{height:6.8rem}

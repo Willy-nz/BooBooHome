@@ -27,6 +27,7 @@ BooBooHome starts with the computer. Its icon sits by the clock once someone sig
 ## Good to know
 
 - **Two addresses.** Port 8099 answers only on the server itself; Tailscale passes phones to it over https, on its own port 8443, so Tohyee's address (443) is untouched. Port 8098 is for the kitchen screen: home network only, plain http, and nobody can sign in through it. If turning Tohyee's phone access off ever resets all of Tailscale's addresses, turn BooBooHome's back on from its icon.
+- **At night** the kitchen screen dims from 11 pm, and from midnight to 6 am it's nearly black, in the night colours. Touch it to see it properly; it dims again after 30 seconds. A web page can't turn down the light behind the screen, so turn that down in the screen's own settings if it still glows.
 - **What the screen can do.** Anyone standing at it can see and change the calendar, lists and meals, see the frame's photos, and watch any cameras that are linked. It can't reach logins or settings. Unlink it under More, then Kitchen screen.
 - **Give the server a fixed address** in the router (a DHCP reservation), or the screen loses it when the address changes.
 - **Updates come from this repository's releases.** The server checks each download is complete and matches the release, but it trusts whatever is released here. So anyone who got into the GitHub account could send it a bad update: keep two-step sign-in on for that account.
