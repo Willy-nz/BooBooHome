@@ -11,9 +11,9 @@ namespace BooBooHome.Tray
     /// <summary>The look: Tohyee's server window (dark, a sidebar, cards), in BooBooHome's lilac.</summary>
     internal static class Theme
     {
-        public static readonly Color Page = Color.FromArgb(0x1C, 0x1D, 0x23), Side = Color.FromArgb(0x14, 0x15, 0x1A), Card = Color.FromArgb(0x26, 0x28, 0x30), Line = Color.FromArgb(0x38, 0x3A, 0x45);
-        public static readonly Color Text = Color.FromArgb(0xF3, 0xF3, 0xF6), Quiet = Color.FromArgb(0xB4, 0xB6, 0xC2), Lilac = Color.FromArgb(0xB7, 0xAB, 0xF5), Button = Color.FromArgb(0x6C, 0x5B, 0xB8), Button2 = Color.FromArgb(0x38, 0x3B, 0x48);
-        public static readonly Color Danger = Color.FromArgb(0x7A, 0x2B, 0x3B), Good = Color.FromArgb(0x4A, 0xD0, 0x7F), Warn = Color.FromArgb(0xF5, 0xBB, 0x3A), WarnCard = Color.FromArgb(0x33, 0x2C, 0x1B), WarnLine = Color.FromArgb(0x74, 0x5B, 0x1E), Chosen = Color.FromArgb(0x2C, 0x2A, 0x3C);
+        public static readonly Color Page = Color.FromArgb(0x19, 0x1A, 0x20), Side = Color.FromArgb(0x12, 0x13, 0x18), Card = Color.FromArgb(0x23, 0x25, 0x2E), CardHover = Color.FromArgb(0x29, 0x2C, 0x36), Sunken = Color.FromArgb(0x18, 0x1A, 0x21), Line = Color.FromArgb(0x35, 0x38, 0x45), CardTop = Color.FromArgb(0x3A, 0x3D, 0x4B);
+        public static readonly Color Text = Color.FromArgb(0xF3, 0xF3, 0xF6), Quiet = Color.FromArgb(0xAE, 0xB2, 0xC0), Lilac = Color.FromArgb(0xBC, 0xB0, 0xF7), Button = Color.FromArgb(0x6B, 0x59, 0xB8), Button2 = Color.FromArgb(0x32, 0x35, 0x42), ButtonBorder = Color.FromArgb(0x46, 0x4A, 0x5B);
+        public static readonly Color Danger = Color.FromArgb(0x82, 0x2F, 0x40), Good = Color.FromArgb(0x4A, 0xD0, 0x7F), Warn = Color.FromArgb(0xF5, 0xBB, 0x3A), WarnCard = Color.FromArgb(0x2D, 0x27, 0x1A), WarnLine = Color.FromArgb(0x6E, 0x56, 0x20), Chosen = Color.FromArgb(0x2A, 0x28, 0x3B), NavHover = Color.FromArgb(0x1D, 0x1F, 0x28), BadgeBg = Color.FromArgb(0x2E, 0x2B, 0x44);
         private static readonly Dictionary<string, Font> fonts = new Dictionary<string, Font>();
         private static readonly float scale = FindScale();
 
@@ -31,8 +31,9 @@ namespace BooBooHome.Tray
         }
         public static GraphicsPath Round(Rectangle r, int radius)
         {
-            var d = radius * 2;
+            var d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
             var path = new GraphicsPath();
+            if (d <= 0) { path.AddRectangle(r); return path; }
             path.AddArc(r.X, r.Y, d, d, 180, 90);
             path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
             path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
@@ -42,6 +43,7 @@ namespace BooBooHome.Tray
         }
         public static void FillRound(Graphics g, Rectangle r, int radius, Color fill, Color? line)
         {
+            if (r.Width <= 1 || r.Height <= 1) return;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (var path = Round(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), radius))
             {
@@ -88,6 +90,88 @@ namespace BooBooHome.Tray
         protected override void OnPaint(PaintEventArgs e) { TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, Flags); }
     }
 
+    /// <summary>A small rounded label pill, such as a role or status tag.</summary>
+    internal sealed class Pill : Control
+    {
+        private readonly Color fill, line;
+        public Pill(string text, Color fill, Color fore, Color? line = null)
+        {
+            this.fill = fill;
+            this.line = line ?? Color.Transparent;
+            Text = text;
+            Font = Theme.Font(8.2f, true);
+            ForeColor = fore;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor, true);
+            SetStyle(ControlStyles.Selectable, false);
+            BackColor = Color.Transparent;
+            var sz = TextRenderer.MeasureText(text, Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            Size = new Size(sz.Width + Theme.S(18), Theme.S(22));
+            AccessibleRole = AccessibleRole.StaticText;
+            AccessibleName = text;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.FillRound(e.Graphics, ClientRectangle, Height / 2, fill, line == Color.Transparent ? (Color?)null : line);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
+    /// <summary>A sunken rounded box for an address or folder path.</summary>
+    internal sealed class CodeChip : Control, IArrange
+    {
+        private const TextFormatFlags Flags = TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.TextBoxControl;
+        public CodeChip(string text, float size = 10.8f)
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            BackColor = Color.Transparent;
+            Font = Theme.Font(size, true);
+            ForeColor = Theme.Lilac;
+            Text = text;
+            AccessibleRole = AccessibleRole.StaticText;
+            AccessibleName = text;
+        }
+        public int Arrange(int width)
+        {
+            var padX = Theme.S(12);
+            var padY = Theme.S(8);
+            var inner = Math.Max(Theme.S(40), width - 2 * padX);
+            var h = TextRenderer.MeasureText(Text.Length == 0 ? " " : Text, Font, new Size(inner, int.MaxValue), Flags).Height;
+            return h + 2 * padY + 1;
+        }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Theme.FillRound(e.Graphics, ClientRectangle, Theme.S(8), Theme.Sunken, Theme.Line);
+            var padX = Theme.S(12);
+            var padY = Theme.S(8);
+            var rect = new Rectangle(padX, padY, Math.Max(1, Width - 2 * padX), Math.Max(1, Height - 2 * padY));
+            TextRenderer.DrawText(e.Graphics, Text, Font, rect, ForeColor, Flags);
+        }
+    }
+
+    /// <summary>A slim rounded progress bar, used for drive space.</summary>
+    internal sealed class Meter : Control, IArrange
+    {
+        private readonly double share;
+        private readonly Color fill;
+        public Meter(double share, Color fill)
+        {
+            this.share = Math.Max(0.0, Math.Min(1.0, share));
+            this.fill = fill;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.SupportsTransparentBackColor | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            BackColor = Color.Transparent;
+        }
+        public int Arrange(int width) { return Theme.S(8); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var r = Height / 2;
+            Theme.FillRound(e.Graphics, ClientRectangle, r, Theme.Sunken, Theme.Line);
+            var w = (int)Math.Round(Width * share);
+            if (w > 2) Theme.FillRound(e.Graphics, new Rectangle(0, 0, Math.Max(Height, w), Height), r, fill, null);
+        }
+    }
+
     internal enum Look { Main, Plain, Danger }
 
     internal sealed class Push : Button
@@ -98,9 +182,9 @@ namespace BooBooHome.Tray
         {
             this.look = look;
             Text = text;
-            Font = Theme.Font(9.5f, look == Look.Main);
+            Font = Theme.Font(9.4f, look == Look.Main);
             Height = Theme.S(36);
-            Width = TextRenderer.MeasureText(text, Font).Width + Theme.S(30);
+            Width = TextRenderer.MeasureText(text, Font).Width + Theme.S(34);
             Cursor = Cursors.Hand;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
             MouseEnter += delegate { hover = true; Invalidate(); };
@@ -111,9 +195,10 @@ namespace BooBooHome.Tray
         {
             e.Graphics.Clear(Parent == null ? Theme.Card : Parent.BackColor);
             var fill = look == Look.Main ? Theme.Button : look == Look.Danger ? Theme.Danger : Theme.Button2;
-            if (!Enabled) fill = ControlPaint.Dark(fill, 0.05f);
-            else if (hover) fill = ControlPaint.Light(fill, 0.25f);
-            Theme.FillRound(e.Graphics, ClientRectangle, Theme.S(6), fill, Focused && ShowFocusCues ? Theme.Lilac : (Color?)null);
+            if (!Enabled) fill = ControlPaint.Dark(fill, 0.08f);
+            else if (hover) fill = ControlPaint.Light(fill, 0.14f);
+            Color? border = Focused && ShowFocusCues ? Theme.Lilac : look == Look.Plain ? Theme.ButtonBorder : (Color?)null;
+            Theme.FillRound(e.Graphics, ClientRectangle, Theme.S(8), fill, border);
             TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? Color.White : Theme.Quiet, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
@@ -133,26 +218,89 @@ namespace BooBooHome.Tray
         public int Arrange(int width)
         {
             var y = Pad;
+            var first = true;
             foreach (Control item in Controls)
             {
+                if (!first && item is Row && HasPush(item)) y += Theme.S(4);
                 var fluid = item as IArrange;
                 if (fluid != null) item.SetBounds(Pad, y, width - 2 * Pad, fluid.Arrange(width - 2 * Pad));
                 else item.Location = new Point(Pad, y);
                 y += item.Height + Gap;
+                first = false;
             }
             return Math.Max(0, y - (Controls.Count > 0 ? Gap : 0)) + Pad;
+        }
+        private static bool HasPush(Control c)
+        {
+            foreach (Control child in c.Controls) if (child is Push) return true;
+            return false;
         }
     }
 
     internal sealed class CardBox : Stack
     {
-        private readonly Color line;
-        public CardBox(params Control[] items) : this(Theme.Card, Theme.Line, items) { }
-        public CardBox(Color fill, Color line, params Control[] items) : base(22, 8, items) { BackColor = fill; this.line = line; }
+        private readonly Color baseFill, line;
+        private readonly Color? accent;
+        private readonly Action click;
+        private bool hover;
+        public CardBox(params Control[] items) : this(Theme.Card, Theme.Line, null, null, items) { }
+        public CardBox(Color fill, Color line, params Control[] items) : this(fill, line, null, null, items) { }
+        public CardBox(Color fill, Color line, Color? accent, Action click, params Control[] items) : base(22, 9, items)
+        {
+            baseFill = fill;
+            BackColor = fill;
+            this.line = line;
+            this.accent = accent;
+            this.click = click;
+            if (click != null)
+            {
+                Cursor = Cursors.Hand;
+                WireClick(this);
+            }
+        }
+        private void WireClick(Control c)
+        {
+            c.Cursor = Cursors.Hand;
+            c.Click += delegate { click(); };
+            c.MouseEnter += delegate { SetHover(true); };
+            c.MouseLeave += delegate { if (!ClientRectangle.Contains(PointToClient(MousePosition))) SetHover(false); };
+            foreach (Control child in c.Controls) WireClick(child);
+        }
+        private void SetHover(bool on)
+        {
+            if (hover == on) return;
+            hover = on;
+            var bg = on ? Theme.CardHover : baseFill;
+            BackColor = bg;
+            foreach (Control child in Controls) if (child is Panel) child.BackColor = bg;
+            Invalidate();
+        }
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            e.Graphics.Clear(Theme.Page);
-            Theme.FillRound(e.Graphics, ClientRectangle, Theme.S(12), BackColor, line);
+            var g = e.Graphics;
+            g.Clear(Theme.Page);
+            var bg = hover ? Theme.CardHover : baseFill;
+            var border = hover ? Theme.ButtonBorder : line;
+            var radius = Theme.S(12);
+            Theme.FillRound(g, ClientRectangle, radius, bg, border);
+            if (accent.HasValue)
+            {
+                using (var clip = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), radius))
+                {
+                    var state = g.Save();
+                    g.SetClip(clip);
+                    using (var brush = new SolidBrush(accent.Value)) g.FillRectangle(brush, 0, 0, Theme.S(4), Height);
+                    g.Restore(state);
+                }
+            }
+            else if (bg == Theme.Card || bg == Theme.CardHover)
+            {
+                using (var pen = new Pen(Theme.CardTop)) g.DrawLine(pen, radius, 1, Width - radius - 1, 1);
+            }
+            if (click != null)
+            {
+                TextRenderer.DrawText(g, "›", Theme.Font(14f), new Rectangle(Width - Theme.S(30), Theme.S(14), Theme.S(18), Theme.S(24)), hover ? Theme.Lilac : Theme.Quiet, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
         }
     }
 
@@ -223,7 +371,7 @@ namespace BooBooHome.Tray
         }
     }
 
-    /// <summary>A coloured dot, for on and off.</summary>
+    /// <summary>A coloured dot with a soft halo, for on and off.</summary>
     internal sealed class Dot : Control
     {
         public Dot(Color colour)
@@ -232,12 +380,13 @@ namespace BooBooHome.Tray
             SetStyle(ControlStyles.Selectable, false);
             BackColor = Color.Transparent;
             ForeColor = colour;
-            Size = new Size(Theme.S(12), Theme.S(12));
+            Size = new Size(Theme.S(14), Theme.S(14));
         }
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var brush = new SolidBrush(ForeColor)) e.Graphics.FillEllipse(brush, Theme.S(1), Theme.S(1), Theme.S(9), Theme.S(9));
+            using (var halo = new SolidBrush(Color.FromArgb(48, ForeColor))) e.Graphics.FillEllipse(halo, Theme.S(0), Theme.S(0), Theme.S(13), Theme.S(13));
+            using (var brush = new SolidBrush(ForeColor)) e.Graphics.FillEllipse(brush, Theme.S(2), Theme.S(2), Theme.S(9), Theme.S(9));
         }
     }
 
@@ -254,7 +403,7 @@ namespace BooBooHome.Tray
         protected override void OnPaint(PaintEventArgs e)
         {
             e.Graphics.Clear(Parent.Parent == null ? Theme.Card : Parent.Parent.BackColor);
-            Theme.FillRound(e.Graphics, ClientRectangle, Theme.S(8), Color.White, null);
+            Theme.FillRound(e.Graphics, ClientRectangle, Theme.S(10), Color.White, null);
             e.Graphics.SmoothingMode = SmoothingMode.None;
             var cell = Math.Max(1, Width / (rows.Length + 8));
             var start = (Width - cell * rows.Length) / 2;
@@ -286,15 +435,24 @@ namespace BooBooHome.Tray
         {
             var g = e.Graphics;
             g.Clear(Theme.Side);
-            if (chosen || hover || (Focused && ShowFocusCues)) Theme.FillRound(g, ClientRectangle, Theme.S(6), Theme.Chosen, Focused && ShowFocusCues ? Theme.Lilac : (Color?)null);
-            if (chosen) using (var brush = new SolidBrush(Theme.Lilac)) g.FillRectangle(brush, 0, Theme.S(10), Theme.S(3), Height - Theme.S(20));
+            if (chosen || hover || (Focused && ShowFocusCues))
+            {
+                var bg = chosen ? Theme.Chosen : Theme.NavHover;
+                Theme.FillRound(g, ClientRectangle, Theme.S(8), bg, Focused && ShowFocusCues ? Theme.Lilac : (Color?)null);
+            }
+            if (chosen)
+            {
+                var bar = new Rectangle(Theme.S(4), Theme.S(9), Theme.S(3), Height - Theme.S(18));
+                Theme.FillRound(g, bar, Theme.S(2), Theme.Lilac, null);
+            }
             var middle = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix;
-            TextRenderer.DrawText(g, glyph, Theme.Font(12f, false, "Segoe MDL2 Assets"), new Rectangle(Theme.S(12), 0, Theme.S(30), Height), chosen ? Theme.Lilac : Theme.Quiet, middle);
-            TextRenderer.DrawText(g, Text, Theme.Font(10f, chosen), new Rectangle(Theme.S(46), 0, Width - Theme.S(60), Height), chosen ? Color.White : Theme.Quiet, middle);
+            TextRenderer.DrawText(g, glyph, Theme.Font(11.5f, false, "Segoe MDL2 Assets"), new Rectangle(Theme.S(14), 0, Theme.S(28), Height), chosen ? Theme.Lilac : Theme.Quiet, middle);
+            TextRenderer.DrawText(g, Text, Theme.Font(9.8f, chosen), new Rectangle(Theme.S(46), 0, Width - Theme.S(60), Height), chosen ? Color.White : hover ? Theme.Text : Theme.Quiet, middle);
             if (badge)
             {
                 g.SmoothingMode = SmoothingMode.AntiAlias;
-                using (var brush = new SolidBrush(Theme.Warn)) g.FillEllipse(brush, Width - Theme.S(26), Height / 2 - Theme.S(5), Theme.S(10), Theme.S(10));
+                using (var halo = new SolidBrush(Color.FromArgb(56, Theme.Warn))) g.FillEllipse(halo, Width - Theme.S(26), Height / 2 - Theme.S(6), Theme.S(12), Theme.S(12));
+                using (var brush = new SolidBrush(Theme.Warn)) g.FillEllipse(brush, Width - Theme.S(24), Height / 2 - Theme.S(4), Theme.S(8), Theme.S(8));
             }
         }
     }

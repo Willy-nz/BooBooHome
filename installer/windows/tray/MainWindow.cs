@@ -43,20 +43,20 @@ namespace BooBooHome.Tray
             Controls.Add(host);
             Controls.Add(side);
             side.Paint += PaintBrand;
-            var y = Theme.S(80);
+            var y = Theme.S(84);
             foreach (var item in new[] { "Home|\uE80F|", "Phones|\uE8EA|CONNECT", "Kitchen screen|\uE7F4|", "Photos|\uEB9F|", "Updates|\uE72C|KEEP SAFE", "Backups|\uE74E|", "Logins|\uE77B|SERVER", "Settings|\uE713|" })
             {
                 var parts = item.Split('|');
                 if (parts[2].Length > 0)
                 {
-                    side.Controls.Add(new Words(parts[2], 7.8f, Theme.Quiet) { Bounds = new Rectangle(Theme.S(27), y + Theme.S(12), Theme.S(180), Theme.S(18)) });
+                    side.Controls.Add(new Words(parts[2], 7.4f, Theme.Quiet, true) { Bounds = new Rectangle(Theme.S(26), y + Theme.S(12), Theme.S(180), Theme.S(18)) });
                     y += Theme.S(34);
                 }
                 var target = parts[0];
-                var button = new NavItem(target, parts[1], delegate { Go(target); }) { Bounds = new Rectangle(Theme.S(12), y, Theme.S(210), Theme.S(34)) };
+                var button = new NavItem(target, parts[1], delegate { Go(target); }) { Bounds = new Rectangle(Theme.S(12), y, Theme.S(210), Theme.S(36)) };
                 nav[target] = button;
                 side.Controls.Add(button);
-                y += Theme.S(37);
+                y += Theme.S(39);
             }
             open = new Push("Open BooBooHome", Look.Main, delegate { Program.Open(Server.Address); }) { Width = Theme.S(210) };
             side.Controls.Add(open);
@@ -151,9 +151,9 @@ namespace BooBooHome.Tray
         private static Words Say(string text) { return new Words(text, 9.5f, Theme.Text); }
         private static Words Soft(string text) { return new Words(text, 9f, Theme.Quiet); }
         private static Row State(bool good, string text, Color? colour = null) { return new Row(new Dot(good ? Theme.Good : colour ?? Theme.Quiet), new Words(text, 15f, Color.White, true)); }
-        private static CardBox Tile(string label, bool good, string text, string about, Color? colour = null)
+        private static CardBox Tile(string label, bool good, string text, string about, Color? colour = null, Action click = null)
         {
-            return new CardBox(new Words(label, 7.8f, Theme.Quiet), State(good, text, colour), Soft(about));
+            return new CardBox(Theme.Card, Theme.Line, null, click, new Words(label, 7.6f, Theme.Quiet, true), State(good, text, colour), Soft(about));
         }
         private static string Ago(DateTime then)
         {
@@ -216,7 +216,7 @@ namespace BooBooHome.Tray
             if (!known) return new Control[] { Title(name), Soft("Looking for BooBooHome on this computer...") };
             if (info == null && name != "Settings")
             {
-                return new Control[] { Title(name), new CardBox(Theme.WarnCard, Theme.WarnLine, new Words("NEEDS ATTENTION", 7.8f, Theme.Warn), Head("BooBooHome isn't answering"), Soft("If the computer has just started, give it a minute. If not, restart BooBooHome."), new Row(ToolJob("Restart BooBooHome", Look.Main, "restart"))) };
+                return new Control[] { Title(name), new CardBox(Theme.WarnCard, Theme.WarnLine, Theme.Warn, null, new Words("NEEDS ATTENTION", 7.6f, Theme.Warn, true), Head("BooBooHome isn't answering"), Soft("If the computer has just started, give it a minute. If not, restart BooBooHome."), new Row(ToolJob("Restart BooBooHome", Look.Main, "restart"))) };
             }
             switch (name)
             {
@@ -246,18 +246,18 @@ namespace BooBooHome.Tray
             CardBox attention = null;
             if (needs.Count > 0)
             {
-                needs.Insert(0, new Words("NEEDS ATTENTION", 7.8f, Theme.Warn));
-                attention = new CardBox(Theme.WarnCard, Theme.WarnLine, needs.ToArray());
+                needs.Insert(0, new Words("NEEDS ATTENTION", 7.6f, Theme.Warn, true));
+                attention = new CardBox(Theme.WarnCard, Theme.WarnLine, Theme.Warn, null, needs.ToArray());
             }
             var seen = info.Screens == 0 ? "Link it from your phone" : "Last seen " + Ago(info.ScreenSeenAt);
             return new Control[]
             {
-                new Beside(new Stack(0, 4, Title("Home"), new Row(new Dot(Theme.Good), new Words("Running · v" + info.Version + " · " + UpFor(info.StartedAt), 9f, Theme.Quiet))), new Push("Open BooBooHome", Look.Main, delegate { Program.Open(Server.Address); })),
+                new Stack(0, 6, Title("Home"), new Row(new Dot(Theme.Good), new Words("Running  ·  v" + info.Version + "  ·  " + UpFor(info.StartedAt), 9.2f, Theme.Quiet))),
                 attention,
                 new Tiles(
-                    Tile("PHONES", info.PublicAddress != null, info.PublicAddress != null ? "On" : "Off", info.PublicAddress != null ? info.PublicAddress.Replace("https://", "") : "Not turned on yet"),
-                    Tile("KITCHEN SCREEN", info.Screens > 0, info.Screens == 0 ? "Not linked" : info.Screens == 1 ? "Linked" : info.Screens + " linked", seen),
-                    Tile("LAST BACKUP", info.LastBackup != null, Day(info.LastBackup), "Every day, kept for two weeks"),
+                    Tile("PHONES", info.PublicAddress != null, info.PublicAddress != null ? "On" : "Off", info.PublicAddress != null ? info.PublicAddress.Replace("https://", "") : "Not turned on yet", null, delegate { Go("Phones"); }),
+                    Tile("KITCHEN SCREEN", info.Screens > 0, info.Screens == 0 ? "Not linked" : info.Screens == 1 ? "Linked" : info.Screens + " linked", seen, null, delegate { Go("Kitchen screen"); }),
+                    Tile("LAST BACKUP", info.LastBackup != null, Day(info.LastBackup), "Every day, kept for two weeks", null, delegate { Go("Backups"); }),
                     Tile("TOHYEE CALENDAR", info.TohyeeLinked && info.TohyeeProblem == null, info.TohyeeLinked ? "Linked" : "Not linked", info.TohyeeLinked ? (info.TohyeeProblem == null ? "Both show the same calendar" : "Not answering just now") : "Link it from your phone, under More", info.TohyeeProblem == null ? (Color?)null : Theme.Warn)),
             };
         }
@@ -268,7 +268,7 @@ namespace BooBooHome.Tray
             {
                 return new Control[] { Title("Phones"), Soft("Use BooBooHome from your phones, at home or away."), new CardBox(State(false, "Off"), Say("This uses the Tailscale that's already on this computer for Tohyee. Your phones don't need Tailscale. Tohyee's own address isn't touched."), new Row(ToolJob("Turn on phone access", Look.Main, "phones-on"))) };
             }
-            var details = new Stack(0, 10, State(true, "On"), new Words("YOUR PHONE ADDRESS", 7.8f, Theme.Quiet), new Words(info.PublicAddress, 12.5f, Theme.Lilac, true), Soft("Scan the code with your phone's camera, or type the address into its browser. Add it to your home screen to open it like an app."),
+            var details = new Stack(0, 10, State(true, "On"), new Words("YOUR PHONE ADDRESS", 7.6f, Theme.Quiet, true), new CodeChip(info.PublicAddress, 11.2f), Soft("Scan the code with your phone's camera, or type the address into its browser. Add it to your home screen to open it like an app."),
                 new Row(Copy(info.PublicAddress), new Push("Open", Look.Plain, delegate { Program.Open(info.PublicAddress); }), ToolJob("Turn off", Look.Danger, "phones-off"))) { BackColor = Theme.Card };
             return new Control[]
             {
@@ -281,7 +281,7 @@ namespace BooBooHome.Tray
         private Control[] Kitchen()
         {
             var steps = new List<Control> { Head(info.Screens > 0 ? "Link another screen" : "Link the kitchen screen"), Say("1. In the screen's web browser, open:") };
-            foreach (var address in info.ScreenAddresses) steps.Add(new Words(address, 12.5f, Theme.Lilac, true));
+            foreach (var address in info.ScreenAddresses) steps.Add(new CodeChip(address, 11.2f));
             if (info.ScreenAddresses.Length == 0) steps.Add(new Words("This computer doesn't seem to be on your home network. Check its Wi-Fi or cable.", 9.5f, Theme.Warn));
             steps.Add(Say("2. The screen shows a code. In BooBooHome on your phone, open More, then Kitchen screen, and type it in."));
             if (info.ScreenAddresses.Length > 0) steps.Add(new Row(Copy(info.ScreenAddresses[0])));
@@ -314,15 +314,18 @@ namespace BooBooHome.Tray
                 };
             }
             var count = p.Personal.ToString("N0") + " in Personal, " + p.Work.ToString("N0") + " in Work, " + p.Frame.ToString("N0") + " on the frame.";
+            var used = p.Total > 0 ? Math.Max(0.0, Math.Min(1.0, (p.Total - p.Free) / p.Total)) : 0.0;
             return new Control[]
             {
                 Title("Photos"), Soft("You can open these folders in Windows and copy photos straight in. They show on your phones within five minutes."),
-                new CardBox(new Words("YOUR PHOTOS", 7.8f, Theme.Quiet), State(p.Problem == null, p.Moving != null ? "Moving, " + p.Moving : p.Problem == null ? count : "Needs a look"), p.Problem == null ? null : new Words(p.Problem, 9.5f, Theme.Warn), new Words(p.Place, 11f, Theme.Lilac),
-                    p.Total > 0 ? (Control)new Words(Room(p.Free) + " free of " + Room(p.Total), 9.5f, p.Low ? Theme.Warn : Theme.Quiet) : null, p.Before == null ? null : Soft("The ones from before are still in " + p.Before + ". Once you've checked the new place, you can delete that folder."),
+                new CardBox(new Words("YOUR PHOTOS", 7.6f, Theme.Quiet, true), State(p.Problem == null, p.Moving != null ? "Moving, " + p.Moving : p.Problem == null ? count : "Needs a look"), p.Problem == null ? null : new Words(p.Problem, 9.5f, Theme.Warn), new CodeChip(p.Place, 10.2f),
+                    p.Total > 0 ? (Control)new Words(Room(p.Free) + " free of " + Room(p.Total), 9.2f, p.Low ? Theme.Warn : Theme.Quiet) : null,
+                    p.Total > 0 ? (Control)new Meter(used, p.Low ? Theme.Warn : Theme.Lilac) : null,
+                    p.Before == null ? null : Soft("The ones from before are still in " + p.Before + ". Once you've checked the new place, you can delete that folder."),
                     new Row(new Push("Open the folder", Look.Main, delegate { Program.OpenFolder(p.Place); }), AskJob("Look for new ones", Look.Plain, "photos-look", null), Choose("Move somewhere else", Look.Plain, "photos-place", where))),
                 p.CopyPlace == null
-                    ? new CardBox(Theme.WarnCard, Theme.WarnLine, new Words("SECOND COPY", 7.8f, Theme.Warn), Head("There's only one copy of your photos"), Soft("If that drive broke, they'd be gone. Pick another drive and BooBooHome copies new ones to it every night."), new Row(Choose("Choose a second place", Look.Main, "photos-copy", second)))
-                    : new CardBox(new Words("SECOND COPY", 7.8f, Theme.Quiet), State(p.CopyProblem == null && p.CopiedAt > DateTime.MinValue, p.Copying != null ? "Copying, " + p.Copying : p.CopiedAt == DateTime.MinValue ? "Not copied yet" : "Copied " + Ago(p.CopiedAt)), p.CopyProblem == null ? null : new Words(p.CopyProblem, 9.5f, Theme.Warn), new Words(p.CopyPlace, 11f, Theme.Lilac),
+                    ? new CardBox(Theme.WarnCard, Theme.WarnLine, Theme.Warn, null, new Words("SECOND COPY", 7.6f, Theme.Warn, true), Head("There's only one copy of your photos"), Soft("If that drive broke, they'd be gone. Pick another drive and BooBooHome copies new ones to it every night."), new Row(Choose("Choose a second place", Look.Main, "photos-copy", second)))
+                    : new CardBox(new Words("SECOND COPY", 7.6f, Theme.Quiet, true), State(p.CopyProblem == null && p.CopiedAt > DateTime.MinValue, p.Copying != null ? "Copying, " + p.Copying : p.CopiedAt == DateTime.MinValue ? "Not copied yet" : "Copied " + Ago(p.CopiedAt)), p.CopyProblem == null ? null : new Words(p.CopyProblem, 9.5f, Theme.Warn), new CodeChip(p.CopyPlace, 10.2f),
                         Soft("New photos are copied every night. Ones you delete stay in the copy."), new Row(AskJob("Copy now", Look.Main, "photos-copy", null), Choose("Use a different place", Look.Plain, "photos-copy", second))),
             };
         }
@@ -347,8 +350,8 @@ namespace BooBooHome.Tray
             return new Control[]
             {
                 Title("Backups"), Soft("The calendar, family and logins are backed up every day and kept for two weeks."),
-                new CardBox(new Words("LAST BACKUP", 7.8f, Theme.Quiet), State(info.LastBackup != null, Day(info.LastBackup)), new Row(AskJob("Back up now", Look.Main, "backup", "Backed up."))),
-                new CardBox(Head("Keep a copy somewhere else"), Say("These backups are on this computer, and leave out photos, which have their own second copy (see Photos). Now and then, copy this folder to another drive:"), new Words(@"C:\ProgramData\BooBooHome\data", 10f, Theme.Lilac), Soft("Windows only lets an administrator open it, because your logins are in there.")),
+                new CardBox(new Words("LAST BACKUP", 7.6f, Theme.Quiet, true), State(info.LastBackup != null, Day(info.LastBackup)), new Row(AskJob("Back up now", Look.Main, "backup", "Backed up."))),
+                new CardBox(Head("Keep a copy somewhere else"), Say("These backups are on this computer, and leave out photos, which have their own second copy (see Photos). Now and then, copy this folder to another drive:"), new CodeChip(@"C:\ProgramData\BooBooHome\data", 10f), Soft("Windows only lets an administrator open it, because your logins are in there.")),
             };
         }
 
@@ -392,7 +395,8 @@ namespace BooBooHome.Tray
             {
                 var user = each;
                 var seen = user.SeenAt == DateTime.MinValue ? "Not signed in anywhere" : "Last used " + Ago(user.SeenAt);
-                all.Add(new CardBox(Head(user.Name), Soft("Username: " + user.Username + "  ·  " + (user.Admin ? "Everything, including settings" : "Calendar and photos") + "  ·  " + seen),
+                var badge = user.Admin ? new Pill("Admin", Theme.BadgeBg, Theme.Lilac, Theme.Line) : new Pill("Member", Theme.Sunken, Theme.Quiet, Theme.Line);
+                all.Add(new CardBox(new Row(Head(user.Name), badge), Soft("Username: " + user.Username + "  ·  " + (user.Admin ? "Everything, including settings" : "Calendar and photos") + "  ·  " + seen),
                     new Row(LoginJob("Reset password and codes", Look.Plain, "reset" + user.Id, delegate
                     {
                         return Program.Sure("Make a reset link for " + user.Name + "?\r\n\r\nWhen it's used, they pick a new password and link their authenticator app again, and their other devices are signed out. Until then nothing changes.") ? Server.LoginJob("reset", user.Id, null, null) : null;

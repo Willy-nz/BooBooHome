@@ -138,6 +138,34 @@
       snow: [cloud, ["path", { d: "M26 60h.1M38 64h.1M50 60h.1", stroke: "#7FA8C2", "stroke-width": 7, "stroke-linecap": "round" }]],
     }[kind] || [cloud]);
   }
+  function navIcon(kind, size) {
+    const a = { fill: "none", stroke: "currentColor", "stroke-width": 1.85, "stroke-linecap": "round", "stroke-linejoin": "round" };
+    const p = function (d) { return ["path", Object.assign({ d: d }, a)]; };
+    const r = function (x, y, w, h_, rx) { return ["rect", Object.assign({ x: x, y: y, width: w, height: h_, rx: rx }, a)]; };
+    const c = function (cx, cy, rad) { return ["circle", Object.assign({ cx: cx, cy: cy, r: rad }, a)]; };
+    const shapes = {
+      home: [p("M3 10.5L12 3l9 7.5"), p("M5.5 9.5V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V9.5"), p("M9.5 21v-6h5v6")],
+      week: [r(3, 4.5, 18, 16.5, 2.5), p("M8 2.5v4M16 2.5v4M3 9.5h18")],
+      meals: [p("M7 3v7a2.5 2.5 0 0 0 5 0V3M9.5 3v18"), p("M16.5 3c2 1.5 2.5 4.5 2.5 8h-2.5V21")],
+      fridge: [r(5.5, 2.5, 13, 19, 2.2), p("M5.5 9.5h13M8.5 6v1.5M8.5 12.5v3")],
+      lists: [p("M9 6h11M9 12h11M9 18h11"), p("M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2")],
+      photo: [r(3, 4, 18, 16, 2.5), c(8.5, 9, 1.5), p("M21 16l-5-5-6 6-2.5-2.5L3 19")],
+      photos: [r(3, 4, 18, 16, 2.5), c(8.5, 9, 1.5), p("M21 16l-5-5-6 6-2.5-2.5L3 19")],
+      more: [r(3.5, 3.5, 7, 7, 1.8), r(13.5, 3.5, 7, 7, 1.8), r(3.5, 13.5, 7, 7, 1.8), r(13.5, 13.5, 7, 7, 1.8)],
+      cameras: [r(3, 6.5, 18, 12.5, 2.5), c(12, 12.75, 3.2), p("M8 6.5l1.3-2h5.4l1.3 2")],
+      music: [p("M9 18V6l11-2v12"), c(6.5, 18, 2.5), c(17.5, 16, 2.5)],
+      heat: [p("M14 14.8V5a2 2 0 0 0-4 0v9.8a3.5 3.5 0 1 0 4 0Z"), p("M12 12v4")],
+      business: [p("M4 20h16M7 20v-7M12 20V9M17 20v-11")],
+      server: [r(3.5, 4, 17, 6.5, 1.8), r(3.5, 13.5, 17, 6.5, 1.8), p("M7 7.25h.01M7 16.75h.01M11 7.25h6M11 16.75h6")],
+      colours: [c(12, 12, 9), c(9.5, 9.5, 1), c(14.5, 9.5, 1), c(8.5, 14, 1), c(14.5, 14.5, 1.4)],
+      layout: [r(3.5, 3.5, 17, 17, 2.2), p("M3.5 10h17M11.5 10v10.5")],
+      rest: [p("M20 14.5A8 8 0 0 1 9.5 4 7.5 7.5 0 1 0 20 14.5Z")],
+    };
+    const s = svg(size || 1.2, shapes[kind] || shapes.more);
+    s.setAttribute("viewBox", "0 0 24 24");
+    s.setAttribute("class", "nico");
+    return s;
+  }
 
   /* ---- Getting what's needed ---- */
   const atScreen = function () { return location.pathname === "/screen" || (S.state && S.state.door === "home"); };
@@ -936,7 +964,7 @@
     const heavy = streams.filter(function (x) { return x.converting; }).length;
     return h("section", { class: "card plex-panel" },
       h("div", { class: "row" }, h("b", { class: "grow mon-title" }, "Plex", h("i", { class: "plex-mark" })),
-        h("i", { class: "light " + s.state }), h("span", { class: "small" }, s.state === "up" ? "Online" : "Offline")),
+        h("span", { class: "spill " + s.state }, h("i", { class: "light " + s.state }), h("span", { class: "small" }, s.state === "up" ? "Online" : "Offline"))),
       streams.length ? h("p", { class: "small q" }, streams.length + (streams.length === 1 ? " session" : " sessions") + (heavy ? " · " + heavy + " converting video" : "")) : serviceInfo(s),
       streams.map(streamRow));
   }
@@ -1075,8 +1103,8 @@
     };
     const shown = h("span", { class: "t hot", "aria-live": "polite" }, s.temp + "°");
     const pick = function (label, on, change) { return button("chip", label, sendHeat("/api/heat", Object.assign({ id: p.id }, change)), { "aria-pressed": on ? "true" : "false" }); };
-    return h("section", { class: "card col" },
-      h("div", { class: "row" }, h("div", { class: "grow" }, bigger(p.name, 1.5), h("p", { class: "q" }, s.on ? "On, " + (s.mode === "cool" ? "cooling" : s.mode === "heat" ? "heating" : "running") : "Off")),
+    return h("section", { class: "card col pump" + (s.on ? " is-" + (s.mode || "on") : " is-off") },
+      h("div", { class: "row" }, h("div", { class: "grow" }, bigger(p.name, 1.5), h("p", { class: "pstate small" }, h("i", { class: "pdot", "aria-hidden": "true" }), s.on ? "On, " + (s.mode === "cool" ? "cooling" : s.mode === "heat" ? "heating" : "running") : "Off")),
         button(s.on ? "btn2 power" : "btn power", s.on ? "Turn off" : "Turn on", sendHeat("/api/heat", { id: p.id, on: !s.on }))),
       s.on ? h("div", { class: "row temps" }, button("btn2 round", "−", nudge(-1), { "aria-label": "Cooler" }), shown, button("btn2 round", "+", nudge(1), { "aria-label": "Warmer" })) : null,
       s.on ? h("div", { class: "chips" }, pick("Heat", s.mode === "heat", { mode: "heat" }), pick("Cool", s.mode === "cool", { mode: "cool" }), pick("Fan auto", s.fan === "auto", { fan: "auto" }), pick("Fan low", s.fan === "low", { fan: "low" }), pick("Fan high", s.fan === "high", { fan: "high" })) : null,
@@ -2047,10 +2075,11 @@
 
   /** The kitchen screen's page for everything that isn't used every day. */
   function kitchenMore() {
-    const tile = function (name, about, act) { return button("card addtile", [h("b", {}, name), h("span", { class: "small q" }, about)], act); };
-    return kpage("More", h("div", { class: "lgrid tiles3" }, camerasOn() ? tile("Cameras", "See who's about", function () { go("cameras"); }) : null, musicOn() ? tile("Music", "Play it on the Sonos", function () { go("music"); }) : null, S.state.heat.linked ? tile("Heat pumps", "On, off, and the weather", function () { go("heat"); }) : null, hasBusiness() ? tile(shortName(businessName()), "Reports and jobs", function () { go("business"); }) : null,
-      tile("Server", S.state.stopped && S.state.stopped.length ? S.state.stopped.join(" and ") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }), tile("Colours", "Pick how it looks", themeSheet), tile("Change Home", "Add, move and take off", function () { H.edit = true; go("home"); }),
-      tile("When nobody's here", S.home && S.home.rest === "photos" ? "Shows photos full screen" : "Stays on Home", restSheet)), null);
+    const tile = function (icon, name, about, act, badge) { return button("card addtile", [h("span", { class: "row tilehead" }, h("span", { class: "tileico" }, navIcon(icon, 1.35)), badge || null), h("b", {}, name), h("span", { class: "small q" }, about)], act); };
+    const stopped = S.state.stopped && S.state.stopped.length;
+    return kpage("More", h("div", { class: "lgrid tiles3" }, camerasOn() ? tile("cameras", "Cameras", "See who's about", function () { go("cameras"); }) : null, musicOn() ? tile("music", "Music", "Play it on the Sonos", function () { go("music"); }) : null, S.state.heat.linked ? tile("heat", "Heat pumps", "On, off, and the weather", function () { go("heat"); }) : null, hasBusiness() ? tile("business", shortName(businessName()), "Reports and jobs", function () { go("business"); }) : null,
+      tile("server", "Server", stopped ? S.state.stopped.join(" and ") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }, stopped ? h("i", { class: "light down" }) : null), tile("colours", "Colours", "Pick how it looks", themeSheet), tile("layout", "Change Home", "Add, move and take off", function () { H.edit = true; go("home"); }),
+      tile("rest", "When nobody's here", S.home && S.home.rest === "photos" ? "Shows photos full screen" : "Stays on Home", restSheet)), null);
   }
   function restSheet() {
     const set = function (v) { return doing(async function () { await change("PUT", "/api/home/rest", { rest: v }); closeSheet(); draw(); }); };
@@ -2060,9 +2089,11 @@
   /* ---- The kitchen screen ---- */
   function knav() {
     const alert = S.state.stopped && S.state.stopped.length;
-    const items = [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["fridge", "Fridge"], ["lists", "Lists"], ["photo", "Photos"], ["more", alert ? [h("i", { class: "light down" }), " More"] : "More"]];
+    const items = [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["fridge", "Fridge"], ["lists", "Lists"], ["photo", "Photos"], ["more", "More"]];
     const inMore = ["cameras", "music", "heat", "business", "server"].indexOf(S.page) >= 0;
-    return h("nav", { class: "knav" }, items.map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (inMore && x[0] === "more") ? "page" : null }); }));
+    return h("nav", { class: "knav" }, items.map(function (x) {
+      return button("", [navIcon(x[0], 1.15), h("span", {}, x[1]), x[0] === "more" && alert ? h("i", { class: "light down kbadge" }) : null], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (inMore && x[0] === "more") ? "page" : null });
+    }));
   }
   function kpage(title, body, actions, strip) {
     const wide = window.innerWidth > window.innerHeight;
@@ -2415,7 +2446,9 @@
 
   /* ---- Phones ---- */
   function ptabs() {
-    return h("nav", { class: "tabs" }, [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["lists", "Lists"], ["photos", "Photos"], ["more", "More"]].map(function (x) { return button("", x[1], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (S.page === "fridge" && x[0] === "meals") ? "page" : null }); }));
+    return h("nav", { class: "tabs" }, [["home", "Home"], ["week", "Calendar"], ["meals", "Meals"], ["lists", "Lists"], ["photos", "Photos"], ["more", "More"]].map(function (x) {
+      return button("", [navIcon(x[0], 1.2), h("span", {}, x[1])], function () { go(x[0]); }, { "aria-current": S.page === x[0] || (S.page === "fridge" && x[0] === "meals") ? "page" : null });
+    }));
   }
   function ppage(title, action) {
     const main = h("main", { class: "phone col" }, h("div", { class: "row" }, h("h1", { class: "t grow" }, title), action), tohyeeWarning());
@@ -2450,10 +2483,17 @@
     heat: function () { return ppage("Heat pumps", button("btn2", "Back", function () { go("more"); }), heatBody()); },
     more: function () {
       const admin = S.state.me.role === "admin";
-      const item = function (name, about, act) { return button("link", [h("span", { class: "grow" }, name, about ? h("span", { class: "q small" }, h("br"), about) : null), h("span", { "aria-hidden": "true" }, "›")], act); };
+      const item = function (name, about, act) { return button("link", [h("span", { class: "grow" }, name, about ? h("span", { class: "q small" }, h("br"), about) : null), h("span", { class: "chev", "aria-hidden": "true" }, "›")], act); };
       const s = S.state;
+      const shortcuts = [
+        s.cameras.linked ? item("Cameras", "See who's about", function () { go("cameras"); }) : null,
+        s.heat.linked ? item("Heat pumps", "On, off, and following the weather", function () { go("heat"); }) : null,
+        musicOn() ? item("Music", "Play it on your speakers", function () { go("music"); }) : null,
+        hasBusiness() ? item(shortName(businessName()), s.reports.picked ? "Reports, orders and jobs" : "Orders and jobs", function () { go("business"); }) : null,
+      ].filter(Boolean);
       return ppage("More", null,
-        admin ? h("section", { class: "card" },
+        shortcuts.length ? [h("h2", { class: "msect" }, "Around the house"), h("section", { class: "card" }, shortcuts)] : null,
+        admin ? [h("h2", { class: "msect" }, "Set up"), h("section", { class: "card" },
           item("Family", s.people.length ? s.people.map(function (p) { return p.name; }).join(", ") : "Add who's at home, and pets", peopleSheet),
           item("Kitchen screen", s.screens ? (s.screens === 1 ? "Linked" : s.screens + " linked") : "Link the screen on the wall", doing(screensSheet)),
           item("Logins", "Add someone's phone", doing(loginsSheet)),
@@ -2465,11 +2505,8 @@
           item("Tohyee reports", s.reports.linked ? s.reports.picked + " picked" : "Show a report from Analytics", doing(reportsSheet)),
           item("Plex music", s.music.plex.linked ? "Linked to " + s.music.plex.name : "Play it on your Sonos speakers", plexSheet),
           item("Tapo hub", s.heat.linked ? "Linked, for the heat pumps" : "Turn heat pumps on and off", hubSheet),
-          item("Eufy cameras", s.cameras.linked ? s.cameras.count === 1 ? "1 camera" : s.cameras.count + " cameras" : "See them here", eufySheet)) : null,
-        s.cameras.linked ? h("section", { class: "card" }, item("Cameras", "See who's about", function () { go("cameras"); })) : null,
-        s.heat.linked ? h("section", { class: "card" }, item("Heat pumps", "On, off, and following the weather", function () { go("heat"); })) : null,
-        musicOn() ? h("section", { class: "card" }, item("Music", "Play it on your speakers", function () { go("music"); })) : null,
-        hasBusiness() ? h("section", { class: "card" }, item(shortName(businessName()), s.reports.picked ? "Reports, orders and jobs" : "Orders and jobs", function () { go("business"); })) : null,
+          item("Eufy cameras", s.cameras.linked ? s.cameras.count === 1 ? "1 camera" : s.cameras.count + " cameras" : "See them here", eufySheet))] : null,
+        h("h2", { class: "msect" }, "Account and server"),
         h("section", { class: "card" }, item("Colours", null, themeSheet), item("Change my password", null, passwordSheet), admin ? item("Server", s.stopped && s.stopped.length ? s.stopped.join(" and ") + (s.stopped.length > 1 ? " have" : " has") + " stopped" : "Plex, Tohyee, CPU and RAM", function () { go("server"); }) : null, admin ? item("About the server", s.updateReady ? "A new version is ready" : "Updates and backups", doing(serverSheet)) : null),
         button("btn2 wide", "Sign out", doing(async function () { await api("POST", "/api/sign-out", {}); stopLive(); S.page = ""; await load(); })),
         s.weather || s.household.place ? h("p", { class: "small q" }, "Weather from Open-Meteo.com (CC BY 4.0)") : null);
